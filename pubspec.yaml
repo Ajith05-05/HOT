@@ -2,7 +2,7 @@ name: house_of_talent
 description: A new Flutter project.
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
-publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+publish_to: "none" # Remove this line if you wish to publish to pub.dev
 
 # The following defines the version and build number for your application.
 # A version number is three numbers separated by dots, like 1.2.43
@@ -16,10 +16,10 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.0.0+13
 
 environment:
-  sdk: '>=3.0.5 <4.0.0'
+  sdk: ">=3.0.5 <4.0.0"
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -31,39 +31,71 @@ dependencies:
   flutter:
     sdk: flutter
 
-
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
+  flutter_native_splash: ^2.4.6
   cupertino_icons: ^1.0.2
-  google_fonts: ^5.1.0
-  http: ^1.1.0
-  flutter_riverpod: ^2.3.7
+  google_fonts: ^6.2.1
+  http: ^1.6.0
+  flutter_riverpod: ^2.4.9
   animated_text_kit: ^4.2.2
-  pinput: ^3.0.0
-  fluttertoast: ^8.2.2
-  shared_preferences: ^2.2.1
+  pinput: ^5.0.1
+  fluttertoast: ^8.2.12
+  hive: ^2.2.3
   percent_indicator: ^4.2.3
   toggle_list: ^0.3.0
-  syncfusion_flutter_sliders: ^23.1.39
+  syncfusion_flutter_sliders: ^29.2.5
+  flutter_sliding_up_panel: ^2.1.1
   range_slider_flutter: ^0.0.2
+  crypto: ^3.0.3
+  url_launcher: ^6.2.5
+  permission_handler: ^12.0.0+1
+  firebase_core: ^3.13.1
+  flutter_sound: ^9.28.0
+  firebase_auth: ^5.5.4
+  firebase_messaging: ^15.2.6
+  firebase_storage: ^12.4.6
+  image_picker: ^1.1.2
+  file_picker: ^11.0.2
+  cloud_firestore: ^5.6.8
+  smart_auth: ^3.2.0
+  widget_zoom: ^0.0.4
+  video_player: ^2.7.0
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  visibility_detector: ^0.4.0+2
+  pinch_zoom: ^2.0.1
+  dotted_border: ^3.1.0
+  socket_io_client: ^3.1.2
+  web_socket_channel: ^3.0.3
+  flutter_local_notifications: ^19.3.0
+  timeago: ^3.6.0
+  video_thumbnail: ^0.5.6
+  shimmer: ^3.0.0
+  webview_flutter: ^4.13.0
+  android_intent_plus: ^5.3.0
+  intl: ^0.19.0
+  qr_flutter: ^4.1.0
+  encrypt: ^5.0.3
+  flutter_digilocker_aadhar_pan: ^1.0.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  flutter_launcher_icons: ^0.14.4
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
-  flutter_lints: ^2.0.0
+  flutter_lints: ^5.0.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
 # The following section is specific to Flutter packages.
 flutter:
-
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
   # the material Icons class.
@@ -71,211 +103,91 @@ flutter:
 
   # To add assets to your application, add an assets section, like this:
   assets:
-     - assets/images/password.jpg
-     - assets/images/password1.jpg
-     - assets/images/registration.jpg
-     - assets/images/vijay.jpeg
-     - assets/images/ajith.png
-     - assets/images/ajith.jpeg
-     - assets/images/vijayprofile.jpeg
-     - assets/images/vijay2.jpg
-     - assets/images/vijay3.jpg
-     - assets/images/vijay1.jpeg
-     - assets/images/vijay4.jpeg
-     - assets/images/vijay5.jpeg
-     - assets/images/vijay6.jpeg
-     - assets/images/silver.jpeg
-     - assets/images/gold.jpeg
-     - assets/images/plantinum.jpeg
-     - assets/images/bronze.jpg
-     - assets/images/profile.png
-     - assets/images/rupee.jpeg
-     - assets/images/order.png
-     - assets/images/order1.jpg
-     - assets/images/Aranthangi Nisha - 1.jpeg
-     - assets/images/Aranthangi Nisha - 2.jpeg
-     - assets/images/Aranthangi Nisha - 3.jpeg
-     - assets/images/Aranthangi Nisha - 4.jpeg
-     - assets/images/Aranthangi Nisha - 5.jpeg
-     - assets/images/Aranthangi Nisha - 6.jpeg
-     - assets/images/Aranthangi Nisha.jpeg
-     - assets/images/ajith1.jpeg
-     - assets/images/ajith2.jpeg
-     - assets/images/ajith3.jpeg
-     - assets/images/ajith4.jpeg
-     - assets/images/ajith5.jpeg
-     - assets/images/ajith6.jpeg
-     - assets/images/Arvind Swamy - 1.jpeg
-     - assets/images/Arvind Swamy - 2.jpeg
-     - assets/images/Arvind Swamy - 3.jpeg
-     - assets/images/Arvind Swamy - 4.jpeg
-     - assets/images/Arvind Swamy - 5.jpeg
-     - assets/images/Arvind Swamy - 6.jpeg
-     - assets/images/Arvind Swamy.jpeg
-     - assets/images/Atharvaa - 1.jpeg
-     - assets/images/Atharvaa - 2.jpeg
-     - assets/images/Atharvaa - 3.jpeg
-     - assets/images/Atharvaa - 4.jpeg
-     - assets/images/Atharvaa - 5.jpeg
-     - assets/images/Atharvaa - 6.jpeg
-     - assets/images/Atharvaa.jpeg
-     - assets/images/Dhruv Vikram - 1.jpeg
-     - assets/images/Dhruv Vikram - 2.jpeg
-     - assets/images/Dhruv Vikram - 3.jpeg
-     - assets/images/Dhruv Vikram - 4.jpeg
-     - assets/images/Dhruv Vikram - 5.jpeg
-     - assets/images/Dhruv Vikram - 6.jpeg
-     - assets/images/Dhruv Vikram.jpeg
-     - assets/images/jayam ravi - 1.jpeg
-     - assets/images/jayam ravi - 2.jpeg
-     - assets/images/jayam ravi - 3.jpeg
-     - assets/images/jayam ravi - 4.jpeg
-     - assets/images/jayam ravi - 5.jpeg
-     - assets/images/jayam ravi - 6.jpeg
-     - assets/images/jayam ravi.jpeg
-     - assets/images/Madan Gowri - 1.jpeg
-     - assets/images/Madan Gowri - 2.jpeg
-     - assets/images/Madan Gowri - 3.jpeg
-     - assets/images/Madan Gowri - 4.jpeg
-     - assets/images/Madan Gowri - 5.jpeg
-     - assets/images/Madan Gowri - 6.jpeg
-     - assets/images/Madan Gowri.jpeg
-     - assets/images/makapa - 1.jpeg
-     - assets/images/makapa - 2.jpeg
-     - assets/images/makapa - 3.jpeg
-     - assets/images/makapa - 4.jpeg
-     - assets/images/makapa - 5.jpeg
-     - assets/images/makapa - 6.jpeg
-     - assets/images/makapa.jpeg
-     - assets/images/Manimegalai - 1.jpeg
-     - assets/images/Manimegalai - 2.jpeg
-     - assets/images/Manimegalai - 3.jpeg
-     - assets/images/Manimegalai - 4.jpeg
-     - assets/images/Manimegalai - 5.jpeg
-     - assets/images/Manimegalai - 6.jpeg
-     - assets/images/Manimegalai.jpeg
-     - assets/images/priyanka - 1.jpeg
-     - assets/images/priyanka - 2.jpeg
-     - assets/images/priyanka - 3.jpeg
-     - assets/images/priyanka - 4.jpeg
-     - assets/images/priyanka - 5.jpeg
-     - assets/images/priyanka - 6.jpeg
-     - assets/images/priyanka.jpeg
-     - assets/images/Pugazh - 1.jpeg
-     - assets/images/Pugazh - 2.jpeg
-     - assets/images/Pugazh - 3.jpeg
-     - assets/images/Pugazh - 4.jpeg
-     - assets/images/Pugazh - 5.jpeg
-     - assets/images/Pugazh - 6.jpeg
-     - assets/images/Pugazh.jpeg
-     - assets/images/shivani narayanan.jpeg
-     - assets/images/shivani narayanan - 1.jpeg
-     - assets/images/shivani narayanan - 2.jpeg
-     - assets/images/shivani narayanan - 3.jpeg
-     - assets/images/shivani narayanan - 4.jpeg
-     - assets/images/shivani narayanan - 5.jpeg
-     - assets/images/shivani narayanan - 6.jpeg
-     - assets/images/Silambarasan - 1.jpeg
-     - assets/images/Silambarasan - 2.jpeg
-     - assets/images/Silambarasan - 3.jpeg
-     - assets/images/Silambarasan - 4.jpeg
-     - assets/images/Silambarasan - 5.jpeg
-     - assets/images/Silambarasan - 6.jpeg
-     - assets/images/Silambarasan.jpeg
-     - assets/images/Sivaangi Krishnakumar - 1.jpeg
-     - assets/images/Sivaangi Krishnakumar - 2.jpeg
-     - assets/images/Sivaangi Krishnakumar - 3.jpeg
-     - assets/images/Sivaangi Krishnakumar - 4.jpeg
-     - assets/images/Sivaangi Krishnakumar - 5.jpeg
-     - assets/images/Sivaangi Krishnakumar - 6.jpeg
-     - assets/images/Sivaangi Krishnakumar.jpeg
-     - assets/images/sivakarthikeyan - 1.jpeg
-     - assets/images/sivakarthikeyan - 2.jpeg
-     - assets/images/sivakarthikeyan - 3.jpeg
-     - assets/images/sivakarthikeyan - 4.jpeg
-     - assets/images/sivakarthikeyan - 5.jpeg
-     - assets/images/sivakarthikeyan - 6.jpeg
-     - assets/images/sivakarthikeyan.jpeg
-     - assets/images/sj surya - 1.jpeg
-     - assets/images/sj surya - 2.jpeg
-     - assets/images/sj surya - 3.jpeg
-     - assets/images/sj surya - 4.jpeg
-     - assets/images/sj surya - 5.jpeg
-     - assets/images/sj surya - 6.jpeg
-     - assets/images/sj surya.jpeg
-     - assets/images/Suriya.jpeg
-     - assets/images/Suriya - 2.jpeg
-     - assets/images/Suriya - 3.jpeg
-     - assets/images/Suriya - 4.jpeg
-     - assets/images/Suriya - 5.jpeg
-     - assets/images/Suriya - 6.jpeg
-     - assets/images/Suriya - 1.jpeg
-     - assets/images/Vijay Antony.jpeg
-     - assets/images/Vijay Antony - 1.jpeg
-     - assets/images/Vijay Antony - 2.jpeg
-     - assets/images/Vijay Antony - 3.jpeg
-     - assets/images/Vijay Antony - 4.jpeg
-     - assets/images/Vijay Antony - 5.jpeg
-     - assets/images/Vijay Antony - 6.jpeg
-     - assets/images/vikram.jpeg
-     - assets/images/vikram - 1.jpeg
-     - assets/images/vikram - 2.jpeg
-     - assets/images/vikram - 3.jpeg
-     - assets/images/vikram - 4.jpeg
-     - assets/images/vikram - 5.jpeg
-     - assets/images/vikram - 6.jpeg
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-     
-
-
-
-
-
-
-
-
-
-
-
-
-     
-     
-
-
-
+    - assets/images/default_profile.jpg
+    - assets/images/logo-1.png
+    - assets/images/favicons.png
+    - assets/images/myprsicon.png
+    - assets/images/privacypolicyicon.png
+    - assets/images/profileicon.png
+    - assets/images/settingsicon.png
+    - assets/images/notification_bell.png
+    - assets/images/likecount.png
+    - assets/images/chaticon.png
+    - assets/images/openchat.png
+    - assets/images/paynow.png
+    - assets/images/chatfilled.png
+    - assets/images/ticket.png
+    - assets/images/ticketfilled.png
+    - assets/images/workfilled.png
+    - assets/images/orgicon.png
+    - assets/images/feedfilled.png
+    - assets/images/eventsfilled.png
+    - assets/images/homefilled.png
+    - assets/images/yearlogo.png
+    - assets/images/profile.png
+    - assets/images/homoicon.png
+    - assets/images/reg1.png
+    - assets/images/reg2.png
+    - assets/images/myeventicon.png
+    - assets/images/feedicon.png
+    - assets/images/myworkicon.png
+    - assets/images/reg3.png
+    - assets/images/pro_plan.png
+    - assets/images/saveflagicon.png
+    - assets/images/events.png
+    - assets/images/events_2.png
+    - assets/images/lock.png
+    - assets/images/userimage.jpg
+    - assets/images/placeholder.png
+    - assets/images/productionimage.jpg
+    - assets/images/primage.jpg
+    - assets/images/talentimage.jpg
+    - assets/images/userlogo.png
+    - assets/images/talentlogo.png
+    - assets/images/regsuccesslogo.png
+    - assets/images/productionlogo.png
+    - assets/images/prmanagerlogo.png
+    - assets/images/addressicon.png
+    - assets/images/cityicon.png
+    - assets/images/designationicon.png
+    - assets/images/esignicon.png
+    - assets/images/fieldicon.png
+    - assets/images/gsticon.png
+    - assets/images/locationicon.png
+    - assets/images/mailicon.png
+    - assets/images/panicon.png
+    - assets/images/phoneicon.png
+    - assets/images/uploadlogo.png
+    - assets/images/editicon.png
+    - assets/images/deleteicon.png
+    - assets/images/role_check_icon.png
+    - assets/images/role_submitted_check.png
+    - assets/images/role_cancel_icon.png
+    - assets/images/browsetalentsicon.png
+    - assets/images/invitesenticon.png
+    - assets/images/commentsicon.png
+    - assets/images/acceptedicon.png
+    - assets/images/analyticsicon.png
+    - assets/images/shareicon.png
+    - assets/images/likecountunfilled.png
+    - assets/images/likecountfilled.png
+    - assets/images/managersicon.png
+    - assets/images/addicon.png
+    - assets/images/verifiedicon.png
+    - assets/images/app_icon.png
+    - assets/images/splash_icon.png
+    - assets/images/logo_inside_app.png
+    - assets/images/logo_source_bgless.png
+    - assets/images/placeholders/role_placeholder.png
+    - assets/images/placeholders/headcount_placeholder.png
+    - assets/images/placeholders/headcount_male.png
+    - assets/images/placeholders/headcount_female.png
+    - assets/images/placeholders/headcount_others.png
+    - assets/images/social/instagramicon.png
+    - assets/images/social/youtubeicon.png
+    - assets/images/social/twittericon.png
+    - assets/images/social/facebookicon.png
+    - assets/images/social/imdbicon.png
 
   #   - images/a_dot_burr.jpeg
   #   - images/a_dot_ham.jpeg
@@ -291,17 +203,52 @@ flutter:
   # "family" key with the font family name, and a "fonts" key with a
   # list giving the asset and other descriptors for the font. For
   # example:
-  # fonts:
-  #   - family: Schyler
-  #     fonts:
-  #       - asset: fonts/Schyler-Regular.ttf
-  #       - asset: fonts/Schyler-Italic.ttf
-  #         style: italic
-  #   - family: Trajan Pro
-  #     fonts:
-  #       - asset: fonts/TrajanPro.ttf
-  #       - asset: fonts/TrajanPro_Bold.ttf
-  #         weight: 700
+  fonts:
+    - family: Playpen
+      fonts:
+        - asset: assets/fonts/PlaypenSans-Regular.ttf
+          style: normal
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Roboto-Regular.ttf
+        - asset: assets/fonts/Roboto-Bold.ttf
+          style: normal
+          weight: 700
+        - asset: assets/fonts/Roboto-Italic.ttf
+          style: italic
+    # - family: Trajan Pro
+    #   fonts:
+    #     - asset: fonts/TrajanPro.ttf
+    #     - asset: fonts/TrajanPro_Bold.ttf
+    #       weight: 700
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/custom-fonts/#from-packages
+flutter_launcher_icons:
+  android: "ic_launcher"
+  ios: true
+  image_path: "assets/images/app_icon.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/images/app_icon.png"
+  remove_alpha_ios: true
+  notification:
+    enabled: true
+    image_path: "assets/images/app_icon.png"
+    color: "#FFFFFF"
+
+flutter_native_splash:
+  color: "#FFFFFF"
+  color_dark: "#FFFFFF"
+  image: assets/images/splash_icon.png
+  image_dark: assets/images/splash_icon.png
+  android_gravity: center
+  ios_content_mode: center
+  android: true
+  ios: true
+  web: false
+  android_12:
+    color: "#FFFFFF"
+    color_dark: "#FFFFFF"
+    image: assets/images/splash_icon.png
+    image_dark: assets/images/splash_icon.png
