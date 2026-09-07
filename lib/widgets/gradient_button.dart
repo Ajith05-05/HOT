@@ -45,7 +45,7 @@ class GradientButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(borderRadius),
           child: Padding(
             padding: padding ??
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
+                const EdgeInsets.symmetric(horizontal: 0, vertical: 0),
             child: Center(
               child: DefaultTextStyle.merge(
                 style: AppFonts.boldStyle(

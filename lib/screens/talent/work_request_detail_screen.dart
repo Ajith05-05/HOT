@@ -288,7 +288,8 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
       final success = parsed is Map && parsed['success'] == 1;
       if (!success) {
         setState(() => _isRescheduling = false);
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           const SnackBar(
             content: Text('Failed to reschedule. Please try again.'),
           ),
@@ -299,7 +300,8 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
       await _fetchOrderDetails();
       if (!mounted) return;
       setState(() => _isRescheduling = false);
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(
           content: Text('Event rescheduled successfully'),
           backgroundColor: Colors.green,
@@ -308,7 +310,8 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _isRescheduling = false);
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(
           content: Text('Failed to reschedule. Please try again.'),
         ),
@@ -492,7 +495,8 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
         await _fetchOrderDetails();
 
         // Show success message
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           SnackBar(
             content: Text(
               isAccept
@@ -515,7 +519,8 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
           Navigator.of(context).pop();
         }
       } else {
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           SnackBar(
             content: Text(
               parsedResponse['message'] ?? 'Failed to update status',
@@ -532,7 +537,8 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
         _isUpdatingStatus = false;
       });
 
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(
           content: Text(
             'Could not update request status. Please try again.',
@@ -946,8 +952,8 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
                                           style: TextStyle(
                                             fontSize: screenWidth * 0.034,
                                             fontWeight: FontWeight.bold,
-                                            color: const Color(0xFF131313),
-                                          ),
+
+                          color: Colors.white,    ),
                                         ),
                                       ),
                                     ],
@@ -1110,7 +1116,7 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
                                               Text(
                                                 'Chat',
                                                 style: TextStyle(
-                                                  color: Color(0xFF131313),
+                                                  color: Colors.white,
                                                   fontSize: screenWidth * 0.04,
                                                   fontWeight: FontWeight.bold,
                                                 ),
@@ -1201,7 +1207,7 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
                                         Text(
                                           'Find a New PR',
                                           style: TextStyle(
-                                            color: Color(0xFF131313),
+                                            color: Colors.white,
                                             fontSize: screenWidth * 0.04,
                                             fontWeight: FontWeight.bold,
                                           ),

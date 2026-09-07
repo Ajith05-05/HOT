@@ -5,6 +5,7 @@ import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/event_category_model.dart';
 import 'package:house_of_talent/models/order_model.dart';
 import 'package:house_of_talent/screens/events/events_providers.dart';
+import 'package:house_of_talent/screens/events/event_history_screen.dart';
 import 'package:house_of_talent/screens/talent/talent_find_new_pr_screen.dart';
 import 'package:house_of_talent/screens/talent/work_request_detail_screen.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
@@ -544,6 +545,30 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                     child: _buildCategoryDropdown(
                       screenWidth,
                       categoriesState,
+                    ),
+                  ),
+                  SizedBox(width: screenWidth * 0.02),
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              const TalentEventHistoryScreen(),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: EdgeInsets.all(screenWidth * 0.025),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2A2A2A),
+                        borderRadius: BorderRadius.circular(10.r),
+                      ),
+                      child: Icon(
+                        Icons.history,
+                        color: Colors.white,
+                        size: screenWidth * 0.055,
+                      ),
                     ),
                   ),
                 ],

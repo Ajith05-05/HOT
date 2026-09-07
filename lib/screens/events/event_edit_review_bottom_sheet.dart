@@ -7,6 +7,7 @@ import 'package:house_of_talent/models/event_category_model.dart';
 import 'package:house_of_talent/providers/pre_selected_talent_provider.dart';
 import 'package:house_of_talent/screens/events/event_flow_helpers.dart';
 import 'package:house_of_talent/screens/events/events_providers.dart';
+import 'package:house_of_talent/screens/home/home_providers.dart';
 import 'package:house_of_talent/services/talent_service.dart';
 import 'package:house_of_talent/utils/category_utils.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
@@ -200,9 +201,20 @@ class _EventEditReviewBottomSheetState
   }
 
   Future<void> _fetchTalentCategories() async {
+    if (!mounted) return;
     setState(() => _isLoadingCategories = true);
     try {
-      final names = await CategoryUtils.fetchNamesFromFilterProducts();
+      final talentsState = ref.read(homeTalentsProvider);
+      if (talentsState.categories.isEmpty) {
+        await ref.read(homeTalentsProvider.notifier).fetchTalentsAndCategories();
+      }
+
+      var names = CategoryUtils.namesFromHomeTalentCategories(
+        ref.read(homeTalentsProvider).categories,
+      );
+      if (names.isEmpty) {
+        names = await CategoryUtils.fetchNamesFromFilterProducts();
+      }
 
       final preSelectedTalentId = ref.read(preSelectedTalentIdProvider);
       final preSelectedCategory = _normalizeCategoryValue(
@@ -210,6 +222,7 @@ class _EventEditReviewBottomSheetState
         _eventCategoryName,
       );
 
+      if (!mounted) return;
       setState(() {
         _talentCategories = names;
         if (preSelectedTalentId != null) {
@@ -227,6 +240,7 @@ class _EventEditReviewBottomSheetState
         _isLoadingCategories = false;
       });
     } catch (_) {
+      if (!mounted) return;
       setState(() => _isLoadingCategories = false);
     }
   }

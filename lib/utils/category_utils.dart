@@ -84,6 +84,18 @@ class CategoryUtils {
     return namesFromProductRows(decoded);
   }
 
+  /// Category names from [homeTalentsProvider] / home talent listing chips.
+  static List<String> namesFromHomeTalentCategories(List<dynamic> categories) {
+    final names = <String>{};
+    for (final entry in categories) {
+      if (entry is! Map) continue;
+      final name = toTitleCaseCategory((entry['name'] ?? '').toString());
+      if (name.isNotEmpty) names.add(name);
+    }
+    final sorted = names.toList()..sort((a, b) => a.compareTo(b));
+    return sorted;
+  }
+
   /// Maps names into talent-edit category maps `{id, name, path}`.
   static List<Map<String, dynamic>> mapsFromNames(List<String> names) {
     return [

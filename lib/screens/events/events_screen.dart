@@ -7,6 +7,7 @@ import 'package:house_of_talent/models/subscription_plan_model.dart';
 import 'package:house_of_talent/providers/pre_selected_talent_provider.dart';
 import 'package:house_of_talent/screens/events/create_event_step1_screen.dart';
 import 'package:house_of_talent/screens/events/event_detail_screen.dart';
+import 'package:house_of_talent/screens/events/event_history_screen.dart';
 import 'package:house_of_talent/screens/events/events_providers.dart';
 import 'package:house_of_talent/screens/plans/choose_plan_screen.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
@@ -293,15 +294,43 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
 
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-                child: Text(
-                  'Event List',
-                  style: TextStyle(
-                    color: Colors.grey[400],
-                    fontSize: screenWidth * 0.05,
-                    fontWeight: FontWeight.bold,
-                    height: 1.5,
-                  ),
-                  textScaleFactor: 1.0,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Event List',
+                      style: TextStyle(
+                        color: Colors.grey[400],
+                        fontSize: screenWidth * 0.05,
+                        fontWeight: FontWeight.bold,
+                        height: 1.5,
+                      ),
+                      textScaleFactor: 1.0,
+                    ),
+                    GestureDetector(
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) =>
+                                const CustomerEventHistoryScreen(),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: EdgeInsets.all(screenWidth * 0.025),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2A2A2A),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.history,
+                          color: Colors.white,
+                          size: screenWidth * 0.055,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
 

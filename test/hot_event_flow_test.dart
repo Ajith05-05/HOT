@@ -547,6 +547,9 @@ const List<HotEventFlowCase> hotEventFlowCatalog = [
     source: 'user_event_booking_screen.dart, user_event_tickets_screen.dart',
   ),
   HotEventFlowCase(
+
+
+    
     id: 'HOT-OC-03',
     flow: HotFlow.orgPublic,
     actor: HotActor.customer,

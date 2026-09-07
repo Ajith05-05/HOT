@@ -4,6 +4,7 @@ import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/subscription_plan_model.dart';
 import 'package:house_of_talent/models/event_category_model.dart';
 import 'package:house_of_talent/screens/events/events_providers.dart';
+import 'package:house_of_talent/screens/home/home_providers.dart';
 import 'package:house_of_talent/screens/events/create_event_step2_screen.dart';
 import 'package:house_of_talent/screens/plans/choose_plan_screen.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
@@ -37,6 +38,7 @@ class _CreateEventStep1ScreenState
       _checkSubscriptionPlan();
       if (!mounted) return;
       ref.read(eventCategoriesStateProvider.notifier).fetchEventCategories();
+      ref.read(homeTalentsProvider.notifier).fetchTalentsAndCategories();
     });
     // No default date - user must select one
     // Set default time slot
@@ -276,7 +278,7 @@ class _CreateEventStep1ScreenState
                                   value: _selectedEventType,
                                   isExpanded: true,
                                   hint: Text(
-                                    'Select categories',
+                                    'Select event type',
                                     style: TextStyle(
                                       color: Colors.grey,
                                       fontSize: screenWidth * 0.04,

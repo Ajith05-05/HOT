@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/main.dart';
+import 'package:house_of_talent/screens/home/home_providers.dart';
 import 'package:house_of_talent/services/talent_service.dart';
 import 'package:house_of_talent/utils/category_utils.dart';
 import 'package:house_of_talent/screens/events/event_flow_helpers.dart';
@@ -93,13 +94,23 @@ class _CreateEventStep3ScreenState
   }
 
   Future<void> _fetchCategories() async {
-    setState(() {
-      _isLoadingCategories = true;
-    });
+    if (!mounted) return;
+    setState(() => _isLoadingCategories = true);
 
     try {
-      final names = await CategoryUtils.fetchNamesFromFilterProducts();
+      final talentsState = ref.read(homeTalentsProvider);
+      if (talentsState.categories.isEmpty) {
+        await ref.read(homeTalentsProvider.notifier).fetchTalentsAndCategories();
+      }
 
+      var names = CategoryUtils.namesFromHomeTalentCategories(
+        ref.read(homeTalentsProvider).categories,
+      );
+      if (names.isEmpty) {
+        names = await CategoryUtils.fetchNamesFromFilterProducts();
+      }
+
+      if (!mounted) return;
       setState(() {
         _talentCategories = names;
         final preSelectedTalentId = ref.read(preSelectedTalentIdProvider);
@@ -123,9 +134,8 @@ class _CreateEventStep3ScreenState
         _isLoadingCategories = false;
       });
     } catch (_) {
-      setState(() {
-        _isLoadingCategories = false;
-      });
+      if (!mounted) return;
+      setState(() => _isLoadingCategories = false);
     }
   }
 
