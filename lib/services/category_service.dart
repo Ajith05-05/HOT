@@ -23,6 +23,40 @@ Uri _buildApiUri({
 }
 
 class CategoryService {
+  static List<Map<String, dynamic>> mapsFromGetAllBody(dynamic decoded) {
+    if (decoded is! Map || decoded['success'] != 1) return const [];
+    final result = decoded['result'];
+    if (result is! Map) return const [];
+    final data = result['data'];
+    if (data is! List) return const [];
+
+    return data
+        .whereType<Map>()
+        .map((entry) => Map<String, dynamic>.from(entry))
+        .where((entry) => (entry['name'] ?? '').toString().trim().isNotEmpty)
+        .toList();
+  }
+
+  static List<String> namesFromGetAllBody(dynamic decoded) {
+    final names = mapsFromGetAllBody(decoded)
+        .map((entry) => (entry['name'] ?? '').toString().trim())
+        .where((name) => name.isNotEmpty)
+        .toSet()
+        .toList();
+    names.sort();
+    return names;
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchCategoryMaps() async {
+    final response = await getCategories();
+    return mapsFromGetAllBody(jsonDecode(response.body));
+  }
+
+  static Future<List<String>> fetchCategoryNames() async {
+    final response = await getCategories();
+    return namesFromGetAllBody(jsonDecode(response.body));
+  }
+
   static Future<http.Response> getCategories() async {
     final body = <String, dynamic>{
         "domain_name": PrimaryConfigData.domainName,

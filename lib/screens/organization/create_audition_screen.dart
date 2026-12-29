@@ -3,7 +3,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:house_of_talent/config/api_end_points.dart';
+import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/main.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/models/audition_creation_payload.dart';
 import 'package:house_of_talent/models/audition_availability.dart';
@@ -16,7 +19,7 @@ import 'package:house_of_talent/screens/feed/feed_screen.dart';
 import 'package:house_of_talent/screens/shared/success_screen.dart';
 import 'package:house_of_talent/screens/talent/talent_detail_screen.dart';
 import 'package:house_of_talent/services/audition_service.dart';
-import 'package:house_of_talent/utils/category_utils.dart';
+import 'package:house_of_talent/services/category_service.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/services/talent_service.dart';
@@ -87,6 +90,8 @@ class _RoleShell {
 class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
   static const int totalSteps = 4;
   int currentStep = 0;
+  final Map<String, String> _errors = {};
+  bool _hasSubmittedStep = false;
 
   final List<AuditionTypeOption> _auditionTypes = const [
     AuditionTypeOption(
@@ -340,6 +345,8 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     if (currentStep > 0) {
       setState(() {
         currentStep--;
+        _hasSubmittedStep = false;
+        _errors.clear();
       });
       return false;
     }
@@ -632,6 +639,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
           ? 0
           : (index > 0 ? index - 1 : 0).clamp(0, _roleShells.length - 1);
       _syncRolesFromShells();
+      _updateFieldError('roles');
     });
     await _persistApiDraft(showFeedback: false);
   }
@@ -871,7 +879,21 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     return _persistApiDraft(showFeedback: showFeedback);
   }
 
+  bool _isPublishing = false;
+
+  /// Publish is not disabled while in flight, so a double tap would publish
+  /// twice and send every talent the request push twice.
   Future<void> _handlePublishCreation() async {
+    if (_isPublishing) return;
+    _isPublishing = true;
+    try {
+      await _publishAudition();
+    } finally {
+      _isPublishing = false;
+    }
+  }
+
+  Future<void> _publishAudition() async {
     // Publishing sends requests to selected talents — roles must be `sent`.
     _syncRolesFromShells();
     for (var i = 0; i < _roles.length; i++) {
@@ -896,6 +918,27 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     // Publish must clear draft flag on the same API record when one exists.
     payload['is_draft'] = false;
 
+    final publishEndpoint = _apiDraftAuditionId != null && _apiDraftAuditionId! > 0
+        ? "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionEdit}"
+        : "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionCreate}";
+
+    AuditionService.logTraffic(
+      tag: 'CreateAuditionScreen',
+      action: _apiDraftAuditionId != null && _apiDraftAuditionId! > 0
+          ? 'PUBLISH AUDITION (UPDATE ID: $_apiDraftAuditionId)'
+          : 'PUBLISH AUDITION (CREATE)',
+      endpoint: publishEndpoint,
+      payload: payload,
+    );
+
+    HttpLogger.logEvent('CreateAuditionScreen.publish', 'Publishing audition', {
+      'domain_name': PrimaryConfigData.domainName,
+      'is_update': _apiDraftAuditionId != null && _apiDraftAuditionId! > 0,
+      'audition_id': _apiDraftAuditionId,
+      'project_title': _projectTitleController.text.trim(),
+      'payload': payload,
+    });
+
     var ok = false;
     if (_apiDraftAuditionId != null && _apiDraftAuditionId! > 0) {
       try {
@@ -909,13 +952,22 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
             (body['status_code'] == 200 || body['status_code'] == 201);
         if (ok) {
           ref.read(auditionProvider.notifier).setPayload(payload);
+          HttpLogger.logEvent('CreateAuditionScreen.publish', 'Audition published via update', {
+            'audition_id': _apiDraftAuditionId,
+            'response': body,
+          });
         } else {
           final err = body is Map ? body['message']?.toString() : null;
+          HttpLogger.logEvent('CreateAuditionScreen.publish', 'Publish failed via update', {
+            'error': err,
+            'response': body,
+          });
           if (!mounted) return;
           _showError(err ?? 'Failed to publish audition');
           return;
         }
-      } catch (e) {
+      } catch (e, st) {
+        HttpLogger.logEvent('CreateAuditionScreen.publish', 'Publish update exception: $e\n$st');
         if (!mounted) return;
         _showError('Failed to publish audition: $e');
         return;
@@ -923,6 +975,10 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     } else {
       ref.read(auditionProvider.notifier).setPayload(payload);
       ok = await ref.read(auditionProvider.notifier).createAudition();
+      HttpLogger.logEvent('CreateAuditionScreen.publish', 'Audition creation result', {
+        'ok': ok,
+        'created_id': ref.read(auditionProvider).audition?.id,
+      });
       if (!ok) {
         if (!mounted) return;
         final err = ref.read(auditionProvider).error;
@@ -966,7 +1022,13 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     final orgLogo = orgUser?.organizationLogo.trim().isNotEmpty == true
         ? orgUser!.organizationLogo.trim()
         : (HiveStorageService.getProfileImage() ?? '').trim();
-    final createdAuditionId = ref.read(auditionProvider).audition?.id;
+    // Publishing a saved draft goes through AuditionService.updateAudition, which
+    // leaves `auditionProvider.audition` unset (or stale from an earlier
+    // publish) — the push would then open nothing, or the wrong audition.
+    final draftId = _apiDraftAuditionId;
+    final createdAuditionId = draftId != null && draftId > 0
+        ? draftId
+        : ref.read(auditionProvider).audition?.id;
 
     final sentKeys = <String>{};
     for (final role in _roles) {
@@ -992,88 +1054,272 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     }
   }
 
+  String? _getFieldError(String fieldKey) {
+    switch (fieldKey) {
+      case 'auditionType':
+        if (_selectedAuditionType == null) {
+          return 'Please select an audition type';
+        }
+        return null;
+
+      case 'projectTitle':
+        if (_projectTitleController.text.trim().isEmpty) {
+          return 'Please enter project title';
+        }
+        return null;
+
+      case 'description':
+        if (_descriptionController.text.trim().isEmpty) {
+          return 'Please enter project description';
+        }
+        return null;
+
+      case 'genres':
+        if (_selectedGenres.isEmpty) {
+          return 'Please select at least one genre';
+        }
+        return null;
+
+      case 'movieReleaseType':
+        if (_isMovieAudition && _selectedMovieReleaseType.trim().isEmpty) {
+          return 'Please select release type';
+        }
+        return null;
+
+      case 'platform':
+        if (_isMovieAudition) {
+          if (_selectedMovieReleaseType == 'OTT' &&
+              _selectedPlatform.trim().isEmpty) {
+            return 'Please select streaming platform';
+          }
+        } else if (_needsStreamingPlatformPicker) {
+          if (_selectedPlatform.trim().isEmpty) {
+            return 'Please select streaming platform';
+          }
+        } else if (!_isTvShowsAudition && !_isSeriesStyleAudition) {
+          if (_selectedPlatform.trim().isEmpty) {
+            return 'Please select platform';
+          }
+        }
+        return null;
+
+      case 'languages':
+        if (!_isSeriesStyleAudition && _selectedLanguages.isEmpty) {
+          return 'Please select at least one language';
+        }
+        return null;
+
+      case 'location':
+        if (!_isSeriesStyleAudition &&
+            _locationController.text.trim().isEmpty) {
+          return 'Please enter location';
+        }
+        return null;
+
+      case 'roleCount':
+        final count = int.tryParse(_roleCountController.text.trim());
+        if (count == null || count <= 0) {
+          return 'Please enter role count';
+        }
+        return null;
+
+      case 'frequency':
+        if (_isSeriesStyleAudition && _selectedFrequency.trim().isEmpty) {
+          return 'Please select episode frequency';
+        }
+        return null;
+
+      case 'weeks':
+        if (_isSeriesStyleAudition) {
+          final count = int.tryParse(_weeksController.text.trim());
+          if (count == null || count <= 0) {
+            return _selectedFrequency.toLowerCase() == 'monthly'
+                ? 'Please enter number of months'
+                : 'Please enter number of weeks';
+          }
+        }
+        return null;
+
+      case 'episodes':
+        if (_isSeriesStyleAudition) {
+          final count = int.tryParse(_episodeCountController.text.trim());
+          if (count == null || count <= 0) {
+            return 'Please enter number of episodes';
+          }
+        }
+        return null;
+
+      case 'slot':
+        if (_isSeriesStyleAudition) {
+          if (_selectedSlot.trim().isEmpty &&
+              _slotController.text.trim().isEmpty) {
+            return 'Please select slot';
+          }
+        }
+        return null;
+
+      case 'shootStartDate':
+        if (_shootStartDate == null) {
+          return 'Please select from date';
+        }
+        if (_isPastDate(_shootStartDate!)) {
+          return 'From date cannot be in the past';
+        }
+        return null;
+
+      case 'wrapDate':
+        if (_wrapDate == null) {
+          return 'Please select to date';
+        }
+        if (_isPastDate(_wrapDate!)) {
+          return 'To date cannot be in the past';
+        }
+        if (_shootStartDate != null &&
+            !_dateOnly(_wrapDate!).isAfter(_dateOnly(_shootStartDate!))) {
+          return 'To date must be after from date';
+        }
+        return null;
+
+      case 'roles':
+        if (_roleShells.isEmpty) {
+          return 'Please set role count in details';
+        }
+        for (final shell in _roleShells) {
+          if (!shell.isConfigured || shell.titleController.text.trim().isEmpty) {
+            return 'Please define name and gender for all roles';
+          }
+          if (!shell.hasSelectedTalents) {
+            return 'Please select talents for all roles';
+          }
+        }
+        return null;
+
+      default:
+        return null;
+    }
+  }
+
+  void _updateFieldError(String fieldKey) {
+    if (!_hasSubmittedStep) return;
+    setState(() {
+      final err = _getFieldError(fieldKey);
+      if (err == null) {
+        _errors.remove(fieldKey);
+      } else {
+        _errors[fieldKey] = err;
+      }
+
+      if (fieldKey == 'shootStartDate') {
+        final toErr = _getFieldError('wrapDate');
+        if (toErr == null) {
+          _errors.remove('wrapDate');
+        } else if (_errors.containsKey('wrapDate')) {
+          _errors['wrapDate'] = toErr;
+        }
+      }
+      if (fieldKey == 'movieReleaseType') {
+        if (_selectedMovieReleaseType != 'OTT') {
+          _errors.remove('platform');
+        }
+      }
+      if (fieldKey == 'frequency') {
+        final wErr = _getFieldError('weeks');
+        if (wErr == null) {
+          _errors.remove('weeks');
+        } else if (_errors.containsKey('weeks')) {
+          _errors['weeks'] = wErr;
+        }
+      }
+    });
+  }
+
+  bool _validateCurrentStep() {
+    _errors.clear();
+
+    if (currentStep == 0) {
+      final err = _getFieldError('auditionType');
+      if (err != null) _errors['auditionType'] = err;
+    } else if (currentStep == 1) {
+      final titleErr = _getFieldError('projectTitle');
+      if (titleErr != null) _errors['projectTitle'] = titleErr;
+
+      final descErr = _getFieldError('description');
+      if (descErr != null) _errors['description'] = descErr;
+
+      final genreErr = _getFieldError('genres');
+      if (genreErr != null) _errors['genres'] = genreErr;
+
+      if (!_isSeriesStyleAudition) {
+        if (_isMovieAudition) {
+          final relErr = _getFieldError('movieReleaseType');
+          if (relErr != null) _errors['movieReleaseType'] = relErr;
+
+          if (_selectedMovieReleaseType == 'OTT') {
+            final platErr = _getFieldError('platform');
+            if (platErr != null) _errors['platform'] = platErr;
+          }
+        } else {
+          final platErr = _getFieldError('platform');
+          if (platErr != null) _errors['platform'] = platErr;
+        }
+
+        final langErr = _getFieldError('languages');
+        if (langErr != null) _errors['languages'] = langErr;
+
+        final locErr = _getFieldError('location');
+        if (locErr != null) _errors['location'] = locErr;
+
+        final roleErr = _getFieldError('roleCount');
+        if (roleErr != null) _errors['roleCount'] = roleErr;
+
+        final fromErr = _getFieldError('shootStartDate');
+        if (fromErr != null) _errors['shootStartDate'] = fromErr;
+
+        final toErr = _getFieldError('wrapDate');
+        if (toErr != null) _errors['wrapDate'] = toErr;
+      } else {
+        final freqErr = _getFieldError('frequency');
+        if (freqErr != null) _errors['frequency'] = freqErr;
+
+        final weeksErr = _getFieldError('weeks');
+        if (weeksErr != null) _errors['weeks'] = weeksErr;
+
+        final epErr = _getFieldError('episodes');
+        if (epErr != null) _errors['episodes'] = epErr;
+
+        if (_needsStreamingPlatformPicker) {
+          final platErr = _getFieldError('platform');
+          if (platErr != null) _errors['platform'] = platErr;
+        }
+
+        final slotErr = _getFieldError('slot');
+        if (slotErr != null) _errors['slot'] = slotErr;
+
+        final roleErr = _getFieldError('roleCount');
+        if (roleErr != null) _errors['roleCount'] = roleErr;
+
+        final fromErr = _getFieldError('shootStartDate');
+        if (fromErr != null) _errors['shootStartDate'] = fromErr;
+
+        final toErr = _getFieldError('wrapDate');
+        if (toErr != null) _errors['wrapDate'] = toErr;
+      }
+    } else if (currentStep == 2) {
+      final rolesErr = _getFieldError('roles');
+      if (rolesErr != null) _errors['roles'] = rolesErr;
+    }
+
+    setState(() {});
+    return _errors.isEmpty;
+  }
+
   void _onContinue() {
     _dismissKeyboard();
-    if (currentStep == 0 && _selectedAuditionType == null) {
-      _showError('Please select an audition type');
+    _hasSubmittedStep = true;
+    if (!_validateCurrentStep()) {
       return;
     }
 
-    if (currentStep == 1 &&
-        (_projectTitleController.text.trim().isEmpty ||
-            _descriptionController.text.trim().isEmpty ||
-            _selectedGenres.isEmpty)) {
-      _showError('Please complete title, description and genre');
-      return;
-    }
-    if (currentStep == 1 && !_isSeriesStyleAudition) {
-      if (_locationController.text.trim().isEmpty ||
-          _selectedLanguages.isEmpty ||
-          !_isMoviePlatformComplete ||
-          _shootStartDate == null ||
-          _wrapDate == null) {
-        _showError('Please complete all audition details');
-        return;
-      }
-      final roleCount = int.tryParse(_roleCountController.text.trim());
-      if (roleCount == null || roleCount <= 0) {
-        _showError('Please enter role count');
-        return;
-      }
-    }
-    if (currentStep == 1 && _isSeriesStyleAudition) {
-      final periodCount = int.tryParse(_weeksController.text.trim());
-      final episodes = int.tryParse(_episodeCountController.text.trim());
-      final roleCount = int.tryParse(_roleCountController.text.trim());
-      final frequency = _selectedFrequency.trim().toLowerCase();
-      if (frequency.isEmpty) {
-        _showError('Please select episode frequency');
-        return;
-      }
-      if (periodCount == null || periodCount <= 0) {
-        _showError(frequency == 'monthly'
-            ? 'Please enter number of months'
-            : 'Please enter number of weeks');
-        return;
-      }
-      if (episodes == null || episodes <= 0) {
-        _showError('Please enter number of episodes');
-        return;
-      }
-      if ((_selectedSlot.trim().isEmpty &&
-          _slotController.text.trim().isEmpty)) {
-        _showError('Please select slot');
-        return;
-      }
-      if (roleCount == null || roleCount <= 0) {
-        _showError('Please enter role count');
-        return;
-      }
-      if (_needsStreamingPlatformPicker && _selectedPlatform.trim().isEmpty) {
-        _showError('Please select streaming platform');
-        return;
-      }
-      if (_shootStartDate == null || _wrapDate == null) {
-        _showError('Please select from and to dates');
-        return;
-      }
-    }
-    if (currentStep == 1 &&
-        _shootStartDate != null &&
-        _wrapDate != null) {
-      if (_isPastDate(_shootStartDate!)) {
-        _showError('From date cannot be in the past');
-        return;
-      }
-      if (_isPastDate(_wrapDate!)) {
-        _showError('To date cannot be in the past');
-        return;
-      }
-      if (!_dateOnly(_wrapDate!).isAfter(_dateOnly(_shootStartDate!))) {
-        _showError('To date must be after from date');
-        return;
-      }
-    }
     if (currentStep == 1) {
       final roleCount = int.tryParse(_roleCountController.text.trim()) ?? 0;
       if (roleCount > 0) {
@@ -1082,20 +1328,6 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
       }
     }
     if (currentStep == 2) {
-      if (_roleShells.isEmpty) {
-        _showError('Please set role count in details');
-        return;
-      }
-      for (final shell in _roleShells) {
-        if (!shell.isConfigured || shell.titleController.text.trim().isEmpty) {
-          _showError('Please define name and gender for all roles');
-          return;
-        }
-        if (!shell.hasSelectedTalents) {
-          _showError('Please select talents for all roles');
-          return;
-        }
-      }
       _syncRolesFromShells();
     }
 
@@ -1105,6 +1337,8 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
           _applyDefaultPlatformForAuditionType();
         }
         currentStep++;
+        _hasSubmittedStep = false;
+        _errors.clear();
       });
       return;
     }
@@ -1224,7 +1458,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                           fontWeight: FontWeight.w500,
                         ),
                         decoration: InputDecoration(
-                          hintText: 'Search talents...',
+                          hintText: '.',
                           hintStyle: TextStyle(
                             color: Colors.white38,
                             fontSize: screenWidth * 0.036,
@@ -1373,6 +1607,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                         : role.selectionFolder,
                   );
                   _syncRolesFromShells();
+                  _updateFieldError('roles');
                 });
                 _persistApiDraft(
                   showFeedback: false,
@@ -1393,6 +1628,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                         : role.selectionFolder,
                   );
                   _syncRolesFromShells();
+                  _updateFieldError('roles');
                 });
                 return _persistApiDraft(
                   showFeedback: false,
@@ -1413,6 +1649,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                         : role.selectionFolder,
                   );
                   _syncRolesFromShells();
+                  _updateFieldError('roles');
                 });
               },
             ),
@@ -1464,11 +1701,23 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                 setState(() {
                   _selectedAuditionType = index;
                   _applyDefaultPlatformForAuditionType();
+                  _updateFieldError('auditionType');
                 });
               },
             );
           },
         ),
+        if (_errors.containsKey('auditionType')) ...[
+          const SizedBox(height: 8),
+          Text(
+            _errors['auditionType']!,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
         SizedBox(height: screenHeight * 0.025),
         HeaderText(text: 'Multiple event ?'),
         SizedBox(height: screenHeight * 0.012),
@@ -1531,6 +1780,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
         _buildInputField(
           controller: _projectTitleController,
           hintText: 'Enter name',
+          errorKey: 'projectTitle',
         ),
         SizedBox(height: screenHeight * 0.015),
         _buildLabel('Project Description', screenWidth),
@@ -1538,12 +1788,14 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
           controller: _descriptionController,
           hintText: 'Enter project description',
           maxLines: 5,
+          errorKey: 'description',
         ),
         SizedBox(height: screenHeight * 0.015),
         _buildLabel('Genre', screenWidth),
         _buildDropdownTile(
           value: _selectedGenres.join(', '),
           hintText: 'Select one or more genres',
+          errorKey: 'genres',
           onTap: _showGenrePicker,
         ),
         SizedBox(height: screenHeight * 0.015),
@@ -1552,6 +1804,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
           _buildDropdownTile(
             value: _selectedMovieReleaseType,
             hintText: 'Select OTT or Theatre',
+            errorKey: 'movieReleaseType',
             onTap: () => _showSelectionSheet(
               title: 'Select Release Type',
               options: _movieReleaseOptions,
@@ -1563,6 +1816,8 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                 } else {
                   _selectedPlatform = '';
                 }
+                _updateFieldError('movieReleaseType');
+                _updateFieldError('platform');
               }),
             ),
           ),
@@ -1572,12 +1827,15 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
             _buildDropdownTile(
               value: _selectedPlatform,
               hintText: 'Select streaming platform',
+              errorKey: 'platform',
               onTap: () => _showSelectionSheet(
                 title: 'Select Streaming Platform',
                 options: _streamingPlatformOptions,
                 selectedValue: _selectedPlatform,
-                onSelected: (value) =>
-                    setState(() => _selectedPlatform = value),
+                onSelected: (value) => setState(() {
+                  _selectedPlatform = value;
+                  _updateFieldError('platform');
+                }),
               ),
             ),
           ],
@@ -1586,11 +1844,15 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
           _buildDropdownTile(
             value: _selectedPlatform,
             hintText: 'Select platform',
+            errorKey: 'platform',
             onTap: () => _showSelectionSheet(
               title: 'Select Platform',
               options: _platformPickerOptions(),
               selectedValue: _selectedPlatform,
-              onSelected: (value) => setState(() => _selectedPlatform = value),
+              onSelected: (value) => setState(() {
+                _selectedPlatform = value;
+                _updateFieldError('platform');
+              }),
             ),
           ),
         ],
@@ -1612,12 +1874,23 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                     } else {
                       _selectedLanguages.add(language);
                     }
+                    _updateFieldError('languages');
                   });
                 },
               );
             }),
           ],
         ),
+        if (_errors.containsKey('languages')) ...[
+          const SizedBox(height: 4),
+          Text(
+            _errors['languages']!,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
         SizedBox(height: screenHeight * 0.015),
         _buildFromToDateFields(screenWidth),
         SizedBox(height: screenHeight * 0.015),
@@ -1626,6 +1899,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
           controller: _locationController,
           hintText: 'Enter location',
           maxLines: 3,
+          errorKey: 'location',
         ),
         SizedBox(height: screenHeight * 0.015),
         Row(
@@ -1639,7 +1913,10 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                     : _formatDate(_lastDateToRespondDate!),
                 onTap: () {
                   if (_shootStartDate == null) {
-                    _showError('Select from date first');
+                    setState(() {
+                      _hasSubmittedStep = true;
+                      _errors['shootStartDate'] = 'Please select from date first';
+                    });
                     return;
                   }
                   final today = _todayDate();
@@ -1668,6 +1945,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                     inputFormatters: [
                       FilteringTextInputFormatter.digitsOnly,
                     ],
+                    errorKey: 'roleCount',
                   ),
                 ],
               ),
@@ -1680,6 +1958,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
 
   Widget _buildFromToDateFields(double screenWidth) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: _buildDateField(
@@ -1687,6 +1966,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
             value: _shootStartDate == null
                 ? 'Select date'
                 : _formatDate(_shootStartDate!),
+            errorKey: 'shootStartDate',
             onTap: () => _pickDate(
               initialDate: _shootStartDate,
               firstDate: _todayDate(),
@@ -1698,6 +1978,8 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                   _wrapDate = null;
                 }
                 _syncLastDateToRespondWithShootWindow();
+                _updateFieldError('shootStartDate');
+                _updateFieldError('wrapDate');
               }),
             ),
           ),
@@ -1706,14 +1988,15 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
         Expanded(
           child: _buildDateField(
             label: 'To Date',
-            value:
-                _wrapDate == null ? 'Select date' : _formatDate(_wrapDate!),
+            value: _wrapDate == null ? 'Select date' : _formatDate(_wrapDate!),
+            errorKey: 'wrapDate',
             onTap: () => _pickDate(
               initialDate: _wrapDate,
               firstDate: _minimumWrapDate(),
               onSelected: (date) => setState(() {
                 _wrapDate = date;
                 _syncLastDateToRespondWithShootWindow();
+                _updateFieldError('wrapDate');
               }),
             ),
           ),
@@ -1747,6 +2030,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
         _buildInputField(
           controller: _projectTitleController,
           hintText: 'Enter name',
+          errorKey: 'projectTitle',
         ),
         SizedBox(height: screenHeight * 0.015),
         _buildLabel('Project Description', screenWidth),
@@ -1754,12 +2038,14 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
           controller: _descriptionController,
           hintText: 'Enter project description',
           maxLines: 4,
+          errorKey: 'description',
         ),
         SizedBox(height: screenHeight * 0.015),
         _buildLabel('Episode Frequency', screenWidth),
         _buildDropdownTile(
           value: _selectedFrequency,
           hintText: 'Weekly / Bi-Weekly / Monthly',
+          errorKey: 'frequency',
           onTap: () => _showSelectionSheet(
             title: 'Select Frequency',
             options: _frequencyOptions,
@@ -1769,6 +2055,8 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                 _weeksController.clear();
               }
               _selectedFrequency = value;
+              _updateFieldError('frequency');
+              _updateFieldError('weeks');
             }),
           ),
         ),
@@ -1796,6 +2084,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
                       ],
+                      errorKey: 'weeks',
                     ),
                   ],
                 ),
@@ -1813,6 +2102,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
                       ],
+                      errorKey: 'episodes',
                     ),
                   ],
                 ),
@@ -1825,6 +2115,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
         _buildDropdownTile(
           value: _selectedGenres.join(', '),
           hintText: 'Select one or more genres',
+          errorKey: 'genres',
           onTap: _showGenrePicker,
         ),
         SizedBox(height: screenHeight * 0.015),
@@ -1848,11 +2139,15 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
           _buildDropdownTile(
             value: _selectedPlatform,
             hintText: 'Select streaming platform',
+            errorKey: 'platform',
             onTap: () => _showSelectionSheet(
               title: 'Select Streaming Platform',
               options: _platformPickerOptions(),
               selectedValue: _selectedPlatform,
-              onSelected: (value) => setState(() => _selectedPlatform = value),
+              onSelected: (value) => setState(() {
+                _selectedPlatform = value;
+                _updateFieldError('platform');
+              }),
             ),
           ),
         ],
@@ -1868,6 +2163,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                   _buildDropdownTile(
                     value: _selectedSlot,
                     hintText: 'Select time',
+                    errorKey: 'slot',
                     onTap: () => _showSelectionSheet(
                       title: 'Select Slot',
                       options: _slotTimeOptions,
@@ -1875,6 +2171,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                       onSelected: (value) => setState(() {
                         _selectedSlot = value;
                         _slotController.text = value;
+                        _updateFieldError('slot');
                       }),
                     ),
                   ),
@@ -1895,6 +2192,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                     inputFormatters: [
                       FilteringTextInputFormatter.digitsOnly,
                     ],
+                    errorKey: 'roleCount',
                   ),
                 ],
               ),
@@ -2166,6 +2464,10 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                 ...List.generate(_roleShells.length, (index) {
                   final roleShell = _roleShells[index];
                   final selected = index == safeIndex;
+                  final hasRoleError = _errors.containsKey('roles') &&
+                      (!roleShell.isConfigured ||
+                          roleShell.titleController.text.trim().isEmpty ||
+                          !roleShell.hasSelectedTalents);
                   return Padding(
                     padding: const EdgeInsets.only(right: 12, top: 14),
                     child: Column(
@@ -2185,7 +2487,9 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                                   border: Border.all(
                                     color: selected
                                         ? AppColors.notice
-                                        : Colors.transparent,
+                                        : hasRoleError
+                                            ? Colors.redAccent
+                                            : Colors.transparent,
                                     width: 2,
                                   ),
                                 ),
@@ -2263,6 +2567,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                                 _roleCountController.text = '$next';
                                 _seedRoleShells(next);
                                 _selectedRoleShellIndex = next - 1;
+                                _updateFieldError('roles');
                               });
                               _onRoleProfileTap(_selectedRoleShellIndex);
                             },
@@ -2309,6 +2614,17 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
               ],
             ),
           ),
+          if (_errors.containsKey('roles')) ...[
+            const SizedBox(height: 10),
+            Text(
+              _errors['roles']!,
+              style: const TextStyle(
+                color: Colors.redAccent,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -2581,6 +2897,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
         slotIndex: 1,
       );
       _syncRolesFromShells();
+      _updateFieldError('roles');
     });
   }
 
@@ -2694,6 +3011,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
         );
       }
       _syncRolesFromShells();
+      _updateFieldError('roles');
     });
     await _persistApiDraft(showFeedback: false);
   }
@@ -2730,6 +3048,19 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     _syncRolesFromShells();
     try {
       final payload = _buildAuditionPayload(isDraft: true);
+      final draftEndpoint = _apiDraftAuditionId == null
+          ? "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionCreate}"
+          : "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionEdit}";
+
+      AuditionService.logTraffic(
+        tag: 'CreateAuditionScreen',
+        action: _apiDraftAuditionId == null
+            ? 'SAVE DRAFT AUDITION (CREATE)'
+            : 'SAVE DRAFT AUDITION (UPDATE ID: $_apiDraftAuditionId)',
+        endpoint: draftEndpoint,
+        payload: payload,
+      );
+
       ref.read(auditionProvider.notifier).setPayload(payload);
       await persistCreateAuditionDraft(
         payload: payload,
@@ -3015,28 +3346,61 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     TextInputType? keyboardType,
     TextAlign textAlign = TextAlign.start,
     List<TextInputFormatter>? inputFormatters,
+    String? errorKey,
+    String? errorText,
+    ValueChanged<String>? onChanged,
   }) {
-    return TextField(
-      controller: controller,
-      maxLines: maxLines,
-      keyboardType: keyboardType,
-      textAlign: textAlign,
-      inputFormatters: inputFormatters,
-      style: const TextStyle(color: Colors.white),
-      decoration: InputDecoration(
-        hintText: hintText,
-        hintStyle: const TextStyle(color: Colors.grey),
-        filled: true,
-        fillColor: const Color(0xFF2F3135),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF3F4248)),
+    final effectiveError =
+        errorText ?? (errorKey != null ? _errors[errorKey] : null);
+    final hasError = effectiveError != null && effectiveError.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: controller,
+          maxLines: maxLines,
+          keyboardType: keyboardType,
+          textAlign: textAlign,
+          inputFormatters: inputFormatters,
+          onChanged: (val) {
+            onChanged?.call(val);
+            if (errorKey != null) {
+              _updateFieldError(errorKey);
+            }
+          },
+          style: const TextStyle(color: Colors.white),
+          decoration: InputDecoration(
+            hintText: hintText,
+            hintStyle: const TextStyle(color: Colors.grey),
+            filled: true,
+            fillColor: const Color(0xFF2F3135),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: hasError ? Colors.redAccent : const Color(0xFF3F4248),
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: hasError ? Colors.redAccent : const Color(0xFF3F4248),
+              ),
+            ),
+          ),
         ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF3F4248)),
-        ),
-      ),
+        if (hasError) ...[
+          const SizedBox(height: 4),
+          Text(
+            effectiveError,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -3058,32 +3422,56 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     required String value,
     required String hintText,
     required VoidCallback onTap,
+    String? errorKey,
+    String? errorText,
   }) {
     final hasValue = value.trim().isNotEmpty;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-        decoration: BoxDecoration(
-          color: const Color(0xFF2F3135),
+    final effectiveError =
+        errorText ?? (errorKey != null ? _errors[errorKey] : null);
+    final hasError = effectiveError != null && effectiveError.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onTap,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFF3F4248)),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                hasValue ? value : hintText,
-                style: TextStyle(
-                  color: hasValue ? Colors.white : Colors.white54,
-                ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF2F3135),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: hasError ? Colors.redAccent : const Color(0xFF3F4248),
               ),
             ),
-            const Icon(Icons.keyboard_arrow_down, color: Colors.white70),
-          ],
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    hasValue ? value : hintText,
+                    style: TextStyle(
+                      color: hasValue ? Colors.white : Colors.white54,
+                    ),
+                  ),
+                ),
+                const Icon(Icons.keyboard_arrow_down, color: Colors.white70),
+              ],
+            ),
+          ),
         ),
-      ),
+        if (hasError) ...[
+          const SizedBox(height: 4),
+          Text(
+            effectiveError,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -3091,7 +3479,13 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
     required String label,
     required String value,
     required VoidCallback onTap,
+    String? errorKey,
+    String? errorText,
   }) {
+    final effectiveError =
+        errorText ?? (errorKey != null ? _errors[errorKey] : null);
+    final hasError = effectiveError != null && effectiveError.isNotEmpty;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -3109,7 +3503,9 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
             decoration: BoxDecoration(
               color: const Color(0xFF2F3135),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFF3F4248)),
+              border: Border.all(
+                color: hasError ? Colors.redAccent : const Color(0xFF3F4248),
+              ),
             ),
             child: Text(
               value,
@@ -3117,6 +3513,16 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
             ),
           ),
         ),
+        if (hasError) ...[
+          const SizedBox(height: 4),
+          Text(
+            effectiveError,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -3287,6 +3693,7 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                             _selectedGenres
                               ..clear()
                               ..addAll(tempSelection);
+                            _updateFieldError('genres');
                           });
                           Navigator.pop(context);
                         },
@@ -3528,6 +3935,19 @@ class _CreateAuditionScreenState extends ConsumerState<CreateAuditionScreen> {
                         child: _buildMainStepBody(screenWidth, screenHeight),
                       ),
                     ),
+                    if (_errors.containsKey('roles') && currentStep == 2)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          _errors['roles']!,
+                          style: const TextStyle(
+                            color: Colors.redAccent,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                     if (!hideBottomChrome)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8, top: 6),
@@ -4828,7 +5248,7 @@ class _TalentSelectScreenState extends ConsumerState<TalentSelectScreen> {
     if (!mounted) return;
     setState(() => _isLoadingCategories = true);
     try {
-      final options = await CategoryUtils.fetchNamesFromFilterProducts();
+      final options = await CategoryService.fetchCategoryNames();
       if (!mounted) return;
       setState(() {
         _categoryOptions = options;
@@ -5040,7 +5460,7 @@ class _TalentSelectScreenState extends ConsumerState<TalentSelectScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                'Age range',
+                                'Age rangess',
                                 style: TextStyle(
                                   color: ageActive
                                       ? AppColors.notice
@@ -7485,7 +7905,7 @@ class _RoleDetailsScreenState extends State<RoleDetailsScreen> {
   Future<void> _fetchCategories() async {
     setState(() => _isLoadingCategories = true);
     try {
-      final names = await CategoryUtils.fetchNamesFromFilterProducts();
+      final names = await CategoryService.fetchCategoryNames();
       if (mounted) {
         setState(() {
           _categoryOptions = names;
@@ -8582,73 +9002,120 @@ class _SelectedTalentsFolderScreenState
                                 const SizedBox(height: 10),
                             itemBuilder: (context, index) {
                               final t = _role.selectedTalents[index];
-                              return Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1A1A1A),
-                                  borderRadius: BorderRadius.circular(14),
+                              return Dismissible(
+                                key: ValueKey('draft-talent-${t.id}'),
+                                direction: DismissDirection.endToStart,
+                                background: Container(
+                                  alignment: Alignment.centerRight,
+                                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                                  decoration: BoxDecoration(
+                                    color: Colors.redAccent,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.delete_outline, color: Colors.white, size: 22),
+                                      SizedBox(width: 6),
+                                      Text(
+                                        'Delete',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                child: Row(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(10),
-                                      child: SizedBox(
-                                        width: 48,
-                                        height: 48,
-                                        child: t.image.isNotEmpty
-                                            ? Image.network(
-                                                t.image,
-                                                fit: BoxFit.cover,
-                                              )
-                                            : Container(
-                                                color: const Color(0xFF3A3A3A),
-                                                child: const Icon(
-                                                  Icons.person_outline,
-                                                  color: Colors.white70,
+                                onDismissed: (_) async {
+                                  setState(() {
+                                    _role = _role.copyWith(
+                                      selectedTalents: _role.selectedTalents
+                                          .where((item) => item.id != t.id)
+                                          .toList(),
+                                    );
+                                  });
+                                  await widget.onPersistDraft?.call(_role);
+                                  if (mounted) {
+                                    AppMessenger.showSnackBar(
+                                      context,
+                                      SnackBar(
+                                        content: Text('${t.name} removed from draft'),
+                                        duration: const Duration(milliseconds: 1500),
+                                        backgroundColor: Colors.redAccent,
+                                      ),
+                                    );
+                                  }
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1A1A1A),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: SizedBox(
+                                          width: 48,
+                                          height: 48,
+                                          child: t.image.isNotEmpty
+                                              ? Image.network(
+                                                  t.image,
+                                                  fit: BoxFit.cover,
+                                                )
+                                              : Container(
+                                                  color: const Color(0xFF3A3A3A),
+                                                  child: const Icon(
+                                                    Icons.person_outline,
+                                                    color: Colors.white70,
+                                                  ),
                                                 ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              t.name.isEmpty
+                                                  ? 'Talent #${t.id}'
+                                                  : t.name,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w600,
                                               ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            t.name.isEmpty
-                                                ? 'Talent #${t.id}'
-                                                : t.name,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w600,
                                             ),
-                                          ),
-                                          Text(
-                                            t.categoryNames.isEmpty
-                                                ? 'Selected'
-                                                : t.categoryNames.join(', '),
-                                            style: const TextStyle(
-                                              color: Colors.white54,
-                                              fontSize: 12,
+                                            Text(
+                                              t.categoryNames.isEmpty
+                                                  ? 'Selected'
+                                                  : t.categoryNames.join(', '),
+                                              style: const TextStyle(
+                                                color: Colors.white54,
+                                                fontSize: 12,
+                                              ),
                                             ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    Text(
-                                      _role.selectionFolder == 'sent'
-                                          ? 'Sent'
-                                          : 'Draft',
-                                      style: TextStyle(
-                                        color: _role.selectionFolder == 'sent'
-                                            ? const Color(0xFF6B8F71)
-                                            : const Color(0xFFFFB37A),
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 12,
+                                      Text(
+                                        _role.selectionFolder == 'sent'
+                                            ? 'Sent'
+                                            : 'Draft',
+                                        style: TextStyle(
+                                          color: _role.selectionFolder == 'sent'
+                                              ? const Color(0xFF6B8F71)
+                                              : const Color(0xFFFFB37A),
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 12,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               );
                             },

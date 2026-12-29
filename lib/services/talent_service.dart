@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:house_of_talent/config/api_end_points.dart';
 import 'package:house_of_talent/config/primary_config_data.dart';
 
+import 'package:house_of_talent/services/http_logger.dart';
+
 /// Same URL style as [EventServices] and other app services.
 Uri _apiUri(String endpoint) =>
     Uri.parse('${PrimaryConfigData.domainName}:$endpoint');
@@ -22,9 +24,6 @@ class FilterService {
       'includeoutofstock': false,
       'isglobalfilter': false,
     };
-    if (isEvent) {
-      find['is_event'] = true;
-    }
 
     return http.post(
       _apiUri(ApiEndPoints.getTalents),
@@ -175,33 +174,66 @@ class TalentService {
   static Future<http.Response> getTalents({
     Map<String, dynamic>? find,
   }) async {
-    return http.post(
-      _apiUri(ApiEndPoints.getTalents),
-      body: jsonEncode(<String, dynamic>{
-        'domain_name': PrimaryConfigData.domainName,
-        'user_id': PrimaryConfigData.userId,
-        'extras': {
-          'find': find ?? <String, dynamic>{},
-          'pagination': false,
-          'paginationDetails': {'limit': 1, 'pageSize': 100},
-          'sorting': true,
-          'sortingDetails': {'sortfield': 'name', 'sortorder': 1},
-        },
-      }),
+    final uri = _apiUri(ApiEndPoints.getTalents);
+    final payload = <String, dynamic>{
+      'domain_name': PrimaryConfigData.domainName,
+      'user_id': PrimaryConfigData.userId,
+      'extras': {
+        'find': find ?? <String, dynamic>{},
+        'pagination': false,
+        'paginationDetails': {'limit': 1, 'pageSize': 100},
+        'sorting': true,
+        'sortingDetails': {'sortfield': 'name', 'sortorder': 1},
+      },
+    };
+    final encoded = jsonEncode(payload);
+
+    return HttpLogger.logRequest(
+      tag: 'TalentService.getTalents',
+      method: 'POST',
+      uri: uri,
       headers: _jsonHeaders,
+      body: encoded,
+      send: () => http.post(
+        uri,
+        body: encoded,
+        headers: _jsonHeaders,
+      ),
     );
   }
 
   static Future<http.Response> getTalentById(int id) async {
-    return http.post(
-      _apiUri(ApiEndPoints.getTalents),
-      body: jsonEncode(<String, dynamic>{
-        'domain_name': PrimaryConfigData.domainName,
-        'extras': {
-          'find': {'id': id},
+    final uri = _apiUri(ApiEndPoints.getTalents);
+    final payload = <String, dynamic>{
+      'domain_name': PrimaryConfigData.domainName,
+      'extras': {
+        'find': {
+          'id': id,
+          'last90days': true,
+          'last30days': false,
+          'includeoutofstock': false,
+          'isglobalfilter': false,
         },
-      }),
+        'pagination': false,
+        'paginationDetails': {'limit': 1, 'pagesize': 25},
+        'sorting': true,
+        'sortingDetails': {'sortfield': 'name', 'sortorder': -1},
+        'subcategoryfilter': false,
+      },
+    };
+    final encoded = jsonEncode(payload);
+
+    return HttpLogger.logRequest(
+      tag: 'TalentService.getTalentById',
+      method: 'POST',
+      uri: uri,
       headers: _jsonHeaders,
+      body: encoded,
+      send: () => http.post(
+        uri,
+        body: encoded,
+        headers: _jsonHeaders,
+      ),
     );
   }
 }

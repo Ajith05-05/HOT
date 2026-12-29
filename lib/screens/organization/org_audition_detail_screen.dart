@@ -1,16 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:house_of_talent/config/api_end_points.dart';
+import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/audition_availability.dart';
 import 'package:house_of_talent/widgets/audition_availability_calendar_sheet.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/models/audition_model.dart';
 import 'package:house_of_talent/providers/audition_provider.dart';
+import 'package:house_of_talent/services/audition_service.dart';
 import 'package:house_of_talent/screens/organization/org_assign_managers_screen.dart';
 import 'package:house_of_talent/screens/organization/audition_casting_roles_screen.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/utils/serial_queue.dart';
 
 class OrganizationAuditionDetailScreen extends ConsumerStatefulWidget {
   final int auditionId;
@@ -49,6 +53,16 @@ class _OrganizationAuditionDetailScreenState
     setState(() {
       _isLoading = true;
     });
+    final endpoint =
+        "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionGetall}";
+    AuditionService.logTraffic(
+      tag: 'OrgAuditionDetailScreen',
+      action: 'FETCH AUDITION DETAIL (ID: ${widget.auditionId})',
+      endpoint: endpoint,
+      payload: {
+        "find": {"id": widget.auditionId}
+      },
+    );
     await ref
         .read(auditionProvider.notifier)
         .getAuditionById(widget.auditionId);
@@ -85,7 +99,22 @@ class _OrganizationAuditionDetailScreenState
     });
   }
 
+  final SerialQueue _rolesSaveQueue = SerialQueue();
+
+  /// One action in the casting pipeline can trigger several overlapping saves.
+  /// Each save diffs against `_audition` to decide which pushes to send, so
+  /// running them in parallel makes every one of them see the same stale roles
+  /// and send the same request/rejected push again. Saves run one at a time.
   Future<bool> _updateAuditionRoles(
+    List<Role> roles, {
+    bool showFeedback = true,
+  }) {
+    return _rolesSaveQueue.run(
+      () => _saveAuditionRoles(roles, showFeedback: showFeedback),
+    );
+  }
+
+  Future<bool> _saveAuditionRoles(
     List<Role> roles, {
     bool showFeedback = true,
   }) async {
@@ -94,6 +123,15 @@ class _OrganizationAuditionDetailScreenState
     if (id == null || id <= 0) return false;
     final previousRoles = _audition!.roles;
     final updated = _copyAudition(roles: roles);
+
+    final endpoint =
+        "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionEdit}";
+    AuditionService.logTraffic(
+      tag: 'OrgAuditionDetailScreen',
+      action: 'UPDATE AUDITION ROLES (ID: $id)',
+      endpoint: endpoint,
+      payload: updated.toJson(),
+    );
 
     final ok = await ref.read(auditionProvider.notifier).updateAudition(
           model: updated,
@@ -184,6 +222,15 @@ class _OrganizationAuditionDetailScreenState
     if (id == null || id <= 0) return false;
 
     final updated = _copyAudition(availabilities: availabilities);
+    final endpoint =
+        "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionEdit}";
+    AuditionService.logTraffic(
+      tag: 'OrgAuditionDetailScreen',
+      action: 'UPDATE AUDITION AVAILABILITIES (ID: $id)',
+      endpoint: endpoint,
+      payload: updated.toJson(),
+    );
+
     final ok = await ref.read(auditionProvider.notifier).updateAudition(
           model: updated,
           auditionId: id,

@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/screens/chat/chat_screen.dart';
-import 'package:house_of_talent/services/local_storage_service.dart';
+import 'package:house_of_talent/services/chatnotification_service.dart';
+import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/notifications/notification_service.dart';
 import 'package:house_of_talent/services/order_services.dart';
+import 'package:house_of_talent/services/user_services.dart';
 import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 
@@ -20,15 +24,254 @@ class PRWorkDetailScreen extends StatefulWidget {
   State<PRWorkDetailScreen> createState() => _PRWorkDetailScreenState();
 }
 
-class _PRWorkDetailScreenState extends State<PRWorkDetailScreen> {
+class _PRWorkDetailScreenState extends State<PRWorkDetailScreen>
+    with WidgetsBindingObserver {
+  late Map<String, dynamic> _orderData;
   bool _isExpanded = false;
   bool _allowPrChat = false;
   bool _isLoadingAllowPrChat = true;
+  bool _isUpdatingPrStatus = false;
+  StreamSubscription<int>? _orderRefreshSub;
+
+  List<Map<String, dynamic>> get _prDetails {
+    final value = _orderData['pr_details'];
+    if (value is List) {
+      return value.whereType<Map>().map(Map<String, dynamic>.from).toList();
+    }
+    if (value is Map) return [Map<String, dynamic>.from(value)];
+    return [];
+  }
+
+  Map<String, dynamic>? get _currentPrDetails {
+    final currentPrId =
+        (HiveStorageService.getPRId() ?? _orderData['publicrelation_id'])
+            ?.toString();
+    for (final entry in _prDetails) {
+      if (entry['id'].toString() == currentPrId) return entry;
+    }
+    return _prDetails.isNotEmpty ? _prDetails.first : null;
+  }
+
+  String get _prRequestStatus =>
+      (_currentPrDetails?['status'] ?? '').toString().toLowerCase().trim();
+
+  bool get _isPrAccepted =>
+      _prRequestStatus == 'accept' || _prRequestStatus == 'accepted';
+
+  bool get _isTalentInterested {
+    final status =
+        (_orderData['system_label'] ?? _orderData['status'] ?? '')
+            .toString()
+            .toLowerCase()
+            .trim();
+    return status == 'interested' ||
+        status == 'payment requested' ||
+        status == 'confirmed' ||
+        status == 'event day' ||
+        status == 'event completed';
+  }
+
+  bool get _showPrActions =>
+      _prRequestStatus == 'requested' || _prRequestStatus == 'pending';
+
+  bool get _hasFinalPrStatus =>
+      _prRequestStatus == 'accept' ||
+      _prRequestStatus == 'accepted' ||
+      _prRequestStatus == 'denied';
+
+  String get _finalPrStatusLabel =>
+      _prRequestStatus == 'denied' ? 'Denied' : 'Accepted';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _orderData = Map<String, dynamic>.from(widget.orderData ?? {});
+    _allowPrChat = _isAllowPrChatEnabled(_orderData);
     _fetchAllowPrChatStatus();
+    _orderRefreshSub =
+        PushNotificationService.orderRefreshStream.listen((affectedId) {
+      if (!mounted) return;
+      final currentOrderId = _currentOrderId();
+      final currentEventId =
+          int.tryParse(_orderData['event_id']?.toString() ?? '');
+      if ((currentOrderId != null && affectedId == currentOrderId) ||
+          (currentEventId != null && affectedId == currentEventId)) {
+        _fetchAllowPrChatStatus();
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _fetchAllowPrChatStatus();
+    }
+  }
+
+  @override
+  void dispose() {
+    _orderRefreshSub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _updatePrStatus(String status) async {
+    if (_isUpdatingPrStatus) return;
+    final orderId = _currentOrderId();
+    final prDetails = _currentPrDetails;
+    final prId = prDetails != null
+        ? int.tryParse(prDetails['id']?.toString() ?? '')
+        : int.tryParse(_orderData['publicrelation_id']?.toString() ?? '');
+    if (orderId == null || prId == null) return;
+
+    setState(() => _isUpdatingPrStatus = true);
+    try {
+      final response = await OrderServices.updatePROrderStatus(
+        orderId,
+        prId,
+        status,
+        existingPrDetails: _prDetails,
+      );
+      if (!mounted) return;
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        setState(() {
+          final updatedDetails = _prDetails
+              .where((entry) => entry['id'].toString() != prId.toString())
+              .toList();
+          updatedDetails.add({'id': prId, 'status': status});
+          _orderData['pr_details'] = updatedDetails;
+          _isUpdatingPrStatus = false;
+        });
+        final bool isAccepted = status == 'accept' || status == 'accepted';
+        final int? talentId = int.tryParse(
+          (_orderData['product_id'] ?? _orderData['talent_id'])?.toString() ??
+              '',
+        );
+        final int? eventId = int.tryParse(
+          _orderData['event_id']?.toString() ?? '',
+        );
+        final String eventName =
+            (_orderData['user_event_name'] ?? _orderData['name'] ?? 'Event')
+                .toString();
+        final String prName =
+            (HiveStorageService.getName() ?? 'PR Manager').toString().trim();
+        final String prImage =
+            (HiveStorageService.getProfileImage() ?? '').toString().trim();
+
+        if (talentId != null && talentId > 0) {
+          if (isAccepted) {
+            await _addTalentToPrMyTalents(talentId);
+          }
+          await EventNotificationService.sendPRStatusResponseNotificationToTalent(
+            talentId: talentId,
+            orderId: orderId,
+            eventId: eventId,
+            eventName: eventName,
+            isAccepted: isAccepted,
+            prName: prName,
+            senderImage: prImage,
+          );
+        }
+
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isAccepted
+                  ? 'PR request accepted successfully'
+                  : 'PR request denied successfully',
+            ),
+          ),
+        );
+      } else {
+        setState(() => _isUpdatingPrStatus = false);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isUpdatingPrStatus = false);
+    }
+  }
+
+  /// Adds the accepted talent to the logged-in PR's `my_talents` list if not
+  /// already present, and notifies `PRWorkScreen` to refresh its My Talents
+  /// count and roster.
+  Future<void> _addTalentToPrMyTalents(int talentProductId) async {
+    try {
+      final phoneNumber = HiveStorageService.getPhoneNumber();
+      if (phoneNumber == null || phoneNumber.isEmpty) return;
+
+      final response =
+          await UserServices.getUserDetailsByPhoneNumber(phoneNumber);
+      final decoded = jsonDecode(response.body);
+      final data = decoded['result']?['data'];
+      if (decoded['success'] != 1 || data is! List || data.isEmpty) return;
+
+      final currentUserId = HiveStorageService.getUserId();
+      Map<String, dynamic>? prDoc;
+      for (final item in data) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        if (currentUserId != null &&
+            map['id']?.toString() == currentUserId.toString()) {
+          prDoc = map;
+          break;
+        }
+        if ((map['business_type'] ?? '').toString().toLowerCase().trim() ==
+            'pr') {
+          prDoc ??= map;
+        }
+      }
+      prDoc ??= data.first is Map
+          ? Map<String, dynamic>.from(data.first as Map)
+          : null;
+      if (prDoc == null) return;
+
+      final int? prUserDocId =
+          int.tryParse(prDoc['id']?.toString() ?? '') ?? currentUserId;
+      if (prUserDocId == null || prUserDocId <= 0) return;
+
+      final rawTalents = prDoc['my_talents'];
+      final List<Map<String, dynamic>> currentMyTalents = [];
+      if (rawTalents is List) {
+        for (final item in rawTalents) {
+          if (item is Map) {
+            currentMyTalents.add(Map<String, dynamic>.from(item));
+          } else if (item is int) {
+            currentMyTalents.add({'talent_id': item, 'customer_id': 0});
+          }
+        }
+      }
+
+      final bool alreadyPresent = currentMyTalents.any(
+        (entry) =>
+            entry['talent_id']?.toString() == talentProductId.toString(),
+      );
+      if (alreadyPresent) {
+        PushNotificationService.notifyPrTalentsUpdated();
+        return;
+      }
+
+      final int? talentCustomerId =
+          await EventNotificationService.resolveCustomerIdByTalentProductId(
+        talentProductId,
+      );
+
+      currentMyTalents.add({
+        'talent_id': talentProductId,
+        'customer_id': talentCustomerId ?? 0,
+      });
+
+      final updateResponse = await UserServices.updateUserDetails(
+        payload: {'my_talents': currentMyTalents},
+        userId: prUserDocId,
+      );
+      final updateData = jsonDecode(updateResponse.body);
+      if (updateData['success'] == 1) {
+        PushNotificationService.notifyPrTalentsUpdated();
+      }
+    } catch (e) {
+      debugPrint('Error adding talent to PR my_talents: $e');
+    }
   }
 
   int? _currentOrderId() {
@@ -39,9 +282,7 @@ class _PRWorkDetailScreenState extends State<PRWorkDetailScreen> {
   }
 
   bool _isAllowPrChatEnabled(Map<String, dynamic>? order) {
-    if (order == null || !order.containsKey('allow_pr_chat')) {
-      return true;
-    }
+    if (order == null) return false;
     return order['allow_pr_chat'] == true;
   }
 
@@ -50,7 +291,7 @@ class _PRWorkDetailScreenState extends State<PRWorkDetailScreen> {
     if (orderId == null) {
       if (mounted) {
         setState(() {
-          _allowPrChat = _isAllowPrChatEnabled(widget.orderData);
+          _allowPrChat = _isAllowPrChatEnabled(_orderData);
           _isLoadingAllowPrChat = false;
         });
       }
@@ -58,40 +299,24 @@ class _PRWorkDetailScreenState extends State<PRWorkDetailScreen> {
     }
 
     try {
-      final prId = await LocalStorageService.getCurrentPRID();
-      if (prId == null) {
-        if (mounted) setState(() => _isLoadingAllowPrChat = false);
-        return;
-      }
-
-      final response = await OrderServices.getAllPROrdersByPrId(prId);
+      final response = await OrderServices.getOrderById(orderId);
       if (!mounted) return;
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final decoded = jsonDecode(response.body);
         final dataList = decoded['result']?['data'] as List<dynamic>? ?? [];
-
-        Map<String, dynamic>? matchedOrder;
-        for (final item in dataList) {
-          if (item is! Map) continue;
-          final order = Map<String, dynamic>.from(item);
-          final dynamic idRaw = order['id'] ?? order['order_id'];
-          final int? id = idRaw is int
-              ? idRaw
-              : int.tryParse(idRaw?.toString() ?? '');
-          if (id == orderId) {
-            matchedOrder = order;
-            break;
-          }
+        if (dataList.isNotEmpty && dataList.first is Map) {
+          final freshOrder = Map<String, dynamic>.from(dataList.first as Map);
+          setState(() {
+            _orderData = {
+              ..._orderData,
+              ...freshOrder,
+            };
+            _allowPrChat = _isAllowPrChatEnabled(_orderData);
+            _isLoadingAllowPrChat = false;
+          });
+          return;
         }
-
-        setState(() {
-          _allowPrChat = _isAllowPrChatEnabled(
-            matchedOrder ?? widget.orderData,
-          );
-          _isLoadingAllowPrChat = false;
-        });
-        return;
       }
     } catch (e) {
       print('Error fetching allow_pr_chat status: $e');
@@ -99,7 +324,7 @@ class _PRWorkDetailScreenState extends State<PRWorkDetailScreen> {
 
     if (mounted) {
       setState(() {
-        _allowPrChat = _isAllowPrChatEnabled(widget.orderData);
+        _allowPrChat = _isAllowPrChatEnabled(_orderData);
         _isLoadingAllowPrChat = false;
       });
     }
@@ -400,175 +625,269 @@ class _PRWorkDetailScreenState extends State<PRWorkDetailScreen> {
 
           SizedBox(height: screenHeight * 0.02),
 
-          // Chat Section
-          Container(
-            margin: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-            padding: EdgeInsets.all(screenWidth * 0.04),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(screenWidth * 0.04),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                GradientColorize(
-                  child: Text(
-                    'Chat',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: screenWidth * 0.05,
-                      fontWeight: FontWeight.bold,
+          // Chat Section:
+          // - Hidden until PR accepts the request.
+          // - Once PR accepts, stays locked until Talent clicks Interested.
+          // - Once Talent is Interested: Talent chat unlocks; Customer chat
+          //   shows ONLY when Talent also enables allow_pr_chat.
+          if (_isPrAccepted)
+            Container(
+              margin: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
+              padding: EdgeInsets.all(screenWidth * 0.04),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(screenWidth * 0.04),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  GradientColorize(
+                    child: Text(
+                      'Chat',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: screenWidth * 0.05,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textScaler: const TextScaler.linear(1.0),
                     ),
-                    textScaler: const TextScaler.linear(1.0),
                   ),
-                ),
-                SizedBox(height: screenHeight * 0.02),
-                _isLoadingAllowPrChat
-                    ? const Center(
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: GradientCircularProgressIndicator(),
-                        ),
-                      )
-                    : Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          if (_allowPrChat)
-                            _buildChatOption(
-                              context: context,
-                              screenWidth: screenWidth,
-                              screenHeight: screenHeight,
-                              image: widget.orderData?['customer_profile_image'],
-                              label: 'Customer',
-                              onTap: () {
-                                if (widget.orderData != null) {
-                                  final orderId = widget.orderData!['id'] ??
-                                      widget.orderData!['order_id'] ??
-                                      0;
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (context) => ChatScreen(
-                                        orderId: orderId,
-                                        contactName:
-                                            widget.orderData!['customer_name'] ??
-                                                'Customer',
-                                        contactImage: widget
-                                            .orderData?['customer_profile_image'],
-                                        orderData: widget.orderData,
-                                        senderType: 'pr',
-                                        chatType: 'customer_pr',
+                  SizedBox(height: screenHeight * 0.02),
+                  _isLoadingAllowPrChat
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: GradientCircularProgressIndicator(),
+                          ),
+                        )
+                      : !_isTalentInterested
+                          ? Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 14,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.05),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.12),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.lock_outline_rounded,
+                                    color: Color(0xFFFE931E),
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'Chat will unlock once the talent marks this event as Interested.',
+                                      style: TextStyle(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.78),
+                                        fontSize: 13,
+                                        height: 1.35,
                                       ),
                                     ),
-                                  );
-                                }
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Builder(
+                              builder: (context) {
+                                final customerId = _orderData['customer_id'];
+                                final prId = _orderData['publicrelation_id'];
+                                final forms = _orderData['forms'];
+                                final formMap = (forms is List &&
+                                        forms.isNotEmpty &&
+                                        forms.first is Map)
+                                    ? Map<String, dynamic>.from(
+                                        forms.first as Map)
+                                    : (forms is Map
+                                        ? Map<String, dynamic>.from(forms)
+                                        : null);
+                                final bool isTwoWayPrOrder =
+                                    (customerId != null &&
+                                            prId != null &&
+                                            customerId.toString() ==
+                                                prId.toString()) ||
+                                        formMap?['created_by_pr'] == true ||
+                                        formMap?['is_two_way_communication'] ==
+                                            true;
+
+                                return Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceAround,
+                                  children: [
+                                    if (_allowPrChat && !isTwoWayPrOrder)
+                                      _buildChatOption(
+                                        context: context,
+                                        screenWidth: screenWidth,
+                                        screenHeight: screenHeight,
+                                        image: _orderData[
+                                            'customer_profile_image'],
+                                        label: 'Customer',
+                                        onTap: () {
+                                          final orderId = _currentOrderId() ?? 0;
+                                          if (orderId <= 0) return;
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (context) => ChatScreen(
+                                                orderId: orderId,
+                                                contactName: _orderData[
+                                                        'customer_name'] ??
+                                                    'Customer',
+                                                contactImage: _orderData[
+                                                    'customer_profile_image'],
+                                                orderData: _orderData,
+                                                senderType: 'pr',
+                                                chatType: 'customer_pr',
+                                              ),
+                                            ),
+                                          ).then((_) {
+                                            if (mounted) {
+                                              _fetchAllowPrChatStatus();
+                                            }
+                                          });
+                                        },
+                                      ),
+                                    // Talent Chat (Private PR-Talent chat)
+                                    _buildChatOption(
+                                      context: context,
+                                      screenWidth: screenWidth,
+                                      screenHeight: screenHeight,
+                                      image:
+                                          _orderData['talent_profile_image'],
+                                      label: 'Talent',
+                                      onTap: () {
+                                        final orderId = _currentOrderId() ?? 0;
+                                        if (orderId <= 0) return;
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) => ChatScreen(
+                                              orderId: orderId,
+                                              contactName:
+                                                  _orderData['talent_name'] ??
+                                                      'Talent',
+                                              contactImage: _orderData[
+                                                  'talent_profile_image'],
+                                              orderData: _orderData,
+                                              senderType: 'pr',
+                                              isPrivateChat:
+                                                  true, // Private chat between PR and Talent
+                                              chatType: 'talent_pr',
+                                            ),
+                                          ),
+                                        ).then((_) {
+                                          if (mounted) {
+                                            _fetchAllowPrChatStatus();
+                                          }
+                                        });
+                                      },
+                                    ),
+                                  ],
+                                );
                               },
                             ),
-                          // Talent Chat (Private PR-Talent chat)
-                          _buildChatOption(
-                            context: context,
-                            screenWidth: screenWidth,
-                            screenHeight: screenHeight,
-                            image: widget.orderData?['talent_profile_image'],
-                            label: 'Talent',
-                            onTap: () {
-                              if (widget.orderData != null) {
-                                final orderId = widget.orderData!['id'] ??
-                                    widget.orderData!['order_id'] ??
-                                    0;
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => ChatScreen(
-                                      orderId: orderId,
-                                      contactName:
-                                          widget.orderData!['talent_name'] ??
-                                              'Talent',
-                                      contactImage:
-                                          widget.orderData?['talent_profile_image'],
-                                      orderData: widget.orderData,
-                                      senderType: 'pr',
-                                      isPrivateChat:
-                                          true, // Private chat between PR and Talent
-                                      chatType: 'talent_pr',
-                                    ),
-                                  ),
-                                );
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-              ],
+                ],
+              ),
             ),
-          ),
 
-          // SizedBox(height: screenHeight * 0.02),
-
-          // // Action Buttons
-          // Padding(
-          //   padding: EdgeInsets.all(screenWidth * 0.04),
-          //   child: Row(
-          //     children: [
-          //       // Reject Button
-          //       Expanded(
-          //         child: GestureDetector(
-          //           onTap: () {
-          //             // Handle reject action
-          //           },
-          //           child: Container(
-          //             padding:
-          //                 EdgeInsets.symmetric(vertical: screenWidth * 0.04),
-          //             decoration: BoxDecoration(
-          //               color: Colors.transparent,
-          //               border: Border.all(color: Colors.white, width: 2),
-          //               borderRadius: BorderRadius.circular(screenWidth * 0.08),
-          //             ),
-          //             child: Center(
-          //               child: Text(
-          //                 'Reject',
-          //                 style: TextStyle(
-          //                   color: Colors.white,
-          //                   fontSize: screenWidth * 0.045,
-          //                   fontWeight: FontWeight.w600,
-          //                 ),
-          //                 textScaler: const TextScaler.linear(1.0),
-          //               ),
-          //             ),
-          //           ),
-          //         ),
-          //       ),
-          //       SizedBox(width: screenWidth * 0.04),
-          //       // Accept Button
-          //       Expanded(
-          //         child: GestureDetector(
-          //           onTap: () {
-          //             // Handle accept action
-          //           },
-          //           child: Container(
-          //             padding:
-          //                 EdgeInsets.symmetric(vertical: screenWidth * 0.04),
-          //             decoration: BoxDecoration(
-          //               color: const Color(0xFF00C853),
-          //               borderRadius: BorderRadius.circular(screenWidth * 0.08),
-          //             ),
-          //             child: Center(
-          //               child: Text(
-          //                 'Accept',
-          //                 style: TextStyle(
-          //                   color: Colors.white,
-          //                   fontSize: screenWidth * 0.045,
-          //                   fontWeight: FontWeight.w600,
-          //                 ),
-          //                 textScaler: const TextScaler.linear(1.0),
-          //               ),
-          //             ),
-          //           ),
-          //         ),
-          //       ),
-          //     ],
-          //   ),
-          // ),
+          if (_showPrActions || _hasFinalPrStatus)
+            Padding(
+              padding: EdgeInsets.all(screenWidth * 0.04),
+              child: Row(
+                children: [
+                  if (_hasFinalPrStatus)
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: null,
+                        child: Text(_finalPrStatusLabel),
+                      ),
+                    ),
+                  if (_showPrActions) ...[
+                    //       // Reject Button
+                    //       Expanded(
+                    //         child: GestureDetector(
+                    //           onTap: () {
+                    //             // Handle reject action
+                    //           },
+                    //           child: Container(
+                    //             padding:
+                    //                 EdgeInsets.symmetric(vertical: screenWidth * 0.04),
+                    //             decoration: BoxDecoration(
+                    //               color: Colors.transparent,
+                    //               border: Border.all(color: Colors.white, width: 2),
+                    //               borderRadius: BorderRadius.circular(screenWidth * 0.08),
+                    //             ),
+                    //             child: Center(
+                    //               child: Text(
+                    //                 'Reject',
+                    //                 style: TextStyle(
+                    //                   color: Colors.white,
+                    //                   fontSize: screenWidth * 0.045,
+                    //                   fontWeight: FontWeight.w600,
+                    //                 ),
+                    //                 textScaler: const TextScaler.linear(1.0),
+                    //               ),
+                    //             ),
+                    //           ),
+                    //         ),
+                    //       ),
+                    //       SizedBox(width: screenWidth * 0.04),
+                    //       // Accept Button
+                    //       Expanded(
+                    //         child: GestureDetector(
+                    //           onTap: () {
+                    //             // Handle accept action
+                    //           },
+                    //           child: Container(
+                    //             padding:
+                    //                 EdgeInsets.symmetric(vertical: screenWidth * 0.04),
+                    //             decoration: BoxDecoration(
+                    //               color: const Color(0xFF00C853),
+                    //               borderRadius: BorderRadius.circular(screenWidth * 0.08),
+                    //             ),
+                    //             child: Center(
+                    //               child: Text(
+                    //                 'Accept',
+                    //                 style: TextStyle(
+                    //                   color: Colors.white,
+                    //                   fontSize: screenWidth * 0.045,
+                    //                   fontWeight: FontWeight.w600,
+                    //                 ),
+                    //                 textScaler: const TextScaler.linear(1.0),
+                    //               ),
+                    //             ),
+                    //           ),
+                    //         ),
+                    //       ),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _isUpdatingPrStatus
+                            ? null
+                            : () => _updatePrStatus('denied'),
+                        child: const Text('Denied'),
+                      ),
+                    ),
+                    SizedBox(width: screenWidth * 0.04),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: _isUpdatingPrStatus
+                            ? null
+                            : () => _updatePrStatus('accept'),
+                        child: const Text('Accept'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
         ],
       ),
     );

@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/providers/gettalents_provider.dart';
 import 'package:house_of_talent/screens/organization/org_events_screen.dart';
@@ -36,10 +37,9 @@ import 'package:house_of_talent/screens/plans/choose_plan_screen.dart';
 import 'package:house_of_talent/widgets/filter_bottom_sheet.dart';
 import 'package:house_of_talent/widgets/app_nav_header.dart';
 import 'package:house_of_talent/widgets/shimmer_widgets.dart';
-import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:house_of_talent/widgets/selectable_chip.dart';
-import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/services/notifications/notification_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   final int? initialTabIndex;
@@ -53,6 +53,55 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   static const double _scrollToTopThresholdPx = 200;
 
+  List<Map<String, dynamic>> _excludeCurrentTalent(
+    List<Map<String, dynamic>> talents,
+  ) {
+    final businessType =
+        (HiveStorageService.getBusinessType() ?? _businessType ?? '')
+            .toLowerCase()
+            .trim();
+    final currentProductId = HiveStorageService.getProductId();
+    final currentUserId = HiveStorageService.getUserId();
+
+    // Only exclude if the current user is logged in as a Talent
+    final bool isTalent = businessType == 'talent' || currentProductId != null;
+    if (!isTalent) return talents;
+
+    final bool hasValidProductId =
+        currentProductId != null && currentProductId > 0;
+    final bool hasValidUserId = currentUserId != null && currentUserId > 0;
+
+    if (!hasValidProductId && !hasValidUserId) return talents;
+
+    return talents.where((talent) {
+      final dynamic rawProductId = talent['id'] ?? talent['product_id'];
+      final dynamic rawCustomerId = talent['customer_id'] ?? talent['user_id'];
+
+      // Match against the current talent's product_id
+      if (hasValidProductId && rawProductId != null) {
+        if (rawProductId.toString() == currentProductId.toString()) {
+          return false;
+        }
+      }
+
+      // Match against the current talent's customer_id/user_id
+      if (hasValidUserId && rawCustomerId != null) {
+        if (rawCustomerId.toString() == currentUserId.toString()) {
+          // If product_id was not yet saved in Hive, cache it
+          if (!hasValidProductId && rawProductId != null) {
+            final parsedId = int.tryParse(rawProductId.toString());
+            if (parsedId != null && parsedId > 0) {
+              HiveStorageService.saveProductId(parsedId);
+            }
+          }
+          return false;
+        }
+      }
+
+      return true;
+    }).toList();
+  }
+
   int _selectedIndex = 0;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _homeScrollController = ScrollController();
@@ -64,7 +113,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     'Try: music anchor',
   ];
   Timer? _homeSearchHintTimer;
-  int _homeSearchHintIndex = 0;
+  final ValueNotifier<int> _homeSearchHintIndex = ValueNotifier<int>(0);
   String? _businessType;
   String? _status;
   DateTime? _lastBackPressedAt;
@@ -85,15 +134,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _homeScrollController.addListener(_onHomeScroll);
     _homeSearchHintTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
       if (!mounted || _homeSearchHints.length < 2) return;
-      setState(() {
-        _homeSearchHintIndex =
-            (_homeSearchHintIndex + 1) % _homeSearchHints.length;
-      });
+      _homeSearchHintIndex.value =
+          (_homeSearchHintIndex.value + 1) % _homeSearchHints.length;
     });
     if (widget.initialTabIndex != null) {
       _selectedIndex = widget.initialTabIndex!;
       _openTalentsInFeedInitially = widget.initialTabIndex == 1;
     }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      PushNotificationService.syncDeviceFcmToken();
+    });
 
     // Defer provider mutations so we don't modify providers during the initial build
     Future.microtask(() {
@@ -105,8 +156,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.read(subscriptionProvider.notifier).refreshSubscriptionPlan();
         final image = HiveStorageService.getProfileImage();
         ref.read(profileImageProvider.notifier).setImage(image);
-        ref.read(eventCategoriesStateProvider.notifier).fetchEventCategories();
-        ref.read(homeTalentsProvider.notifier).fetchTalentsAndCategories();
+        if (HiveStorageService.getBusinessType()?.toLowerCase() != 'org') {
+          ref
+              .read(eventCategoriesStateProvider.notifier)
+              .fetchEventCategories();
+        }
       }
     });
   }
@@ -118,11 +172,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _checkStatusAndFetchData() async {
+    final businessType =
+        (HiveStorageService.getBusinessType() ?? _businessType ?? '')
+            .toLowerCase()
+            .trim();
+    if (businessType == 'org') {
+      // Organization accounts use their own screens/data; skip customer home feeds
+      return;
+    }
     final futures = <Future<void>>[
       ref.read(upcomingEventsProvider.notifier).fetchUpcomingEvents(),
       ref.read(homeTalentsProvider.notifier).fetchTalentsAndCategories(),
     ];
-    if (HiveStorageService.getBusinessType()?.toLowerCase() == 'customer') {
+    if (businessType == 'customer') {
       futures.add(ref.read(publicOrgEventsProvider.notifier).fetchEvents());
     }
     await Future.wait(futures);
@@ -139,6 +201,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _homeScrollController.dispose();
     _showScrollToTop.dispose();
     _homeSearchHintTimer?.cancel();
+    _homeSearchHintIndex.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -444,7 +507,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     switch (_selectedIndex) {
       case 0:
         if (businessTypeLower == 'org') {
-          return const OrganizationHomeScreen();
+          return OrganizationHomeScreen(
+            onNavigateToTab: _onItemTapped,
+          );
         }
         final bottomSafe = MediaQuery.paddingOf(context).bottom;
         return RefreshIndicator(
@@ -613,7 +678,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) {
         final messenger = ScaffoldMessenger.of(context);
         messenger.clearSnackBars();
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           SnackBar(
             content: const Text('Press back again to exit the app.'),
             behavior: SnackBarBehavior.floating,
@@ -800,8 +866,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ]);
         } else {
           // No filters: full Trending, Most Loved, All Stars
+          final otherTalents = _excludeCurrentTalent(talents);
+
           final List<Map<String, dynamic>> trendingSorted =
-              _getTalentsSortedByHotRating(talents);
+              _getTalentsSortedByHotRating(otherTalents);
+
           final List<Map<String, dynamic>> trendingTop4 =
               trendingSorted.length > 4
                   ? trendingSorted.sublist(0, 4)
@@ -904,6 +973,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _openCreateEvent() async {
+    final businessType =
+        (HiveStorageService.getBusinessType() ?? '').toLowerCase().trim();
+    if (businessType == 'talent') {
+      final talentId = HiveStorageService.getProductId();
+      ref.read(preSelectedTalentIdProvider.notifier).state = talentId;
+      ref.read(preSelectedTalentCategoryProvider.notifier).state = null;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const CreateEventStep1Screen(),
+        ),
+      );
+      return;
+    }
+
+    if (businessType == 'pr') {
+      ref.read(preSelectedTalentIdProvider.notifier).state = null;
+      ref.read(preSelectedTalentCategoryProvider.notifier).state = null;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const CreateEventStep1Screen(),
+        ),
+      );
+      return;
+    }
+
     await ref.read(subscriptionProvider.notifier).refreshSubscriptionPlan();
     if (!mounted) return;
     final hasActivePlan = ref.read(subscriptionProvider).hasActivePlan;
@@ -1018,111 +1114,263 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
               child: Row(
                 children: [
+                  // Expanded(
+                  //   child: Container(
+                  //     padding: EdgeInsets.symmetric(
+                  //       horizontal: screenWidth * 0.04,
+                  //       vertical: screenHeight * 0.005,
+                  //     ),
+                  //     decoration: BoxDecoration(
+                  //       color: Colors.black45,
+                  //       // const Color(0xff474747),
+                  //       borderRadius: BorderRadius.circular(30),
+                  //     ),
+                  //     child: Row(
+                  //       children: [
+                  //         Icon(
+                  //           Icons.search,
+                  //           color: Colors.white60,
+                  //           size: screenWidth * 0.06,
+                  //         ),
+                  //         SizedBox(width: screenWidth * 0.03),
+                  //         Expanded(
+                  //           child: SizedBox(
+                  //             height: 50,
+                  //             child: Stack(
+                  //               alignment: Alignment.centerRight,
+                  //               children: [
+                  //                 Stack(
+                  //                   alignment: Alignment.centerLeft,
+                  //                   children: [
+                  //                     TextField(
+                  //                       controller: _searchController,
+                  //                       onChanged: (value) {
+                  //                         setState(() {
+                  //                           _searchQuery = value.trim();
+                  //                         });
+                  //                       },
+                  //                       style: TextStyle(
+                  //                         color: Colors.white,
+                  //                         fontSize: screenWidth * 0.04,
+                  //                       ),
+                  //                       cursorColor: Colors.white,
+                  //                       decoration:
+                  //                           const InputDecoration.collapsed(
+                  //                         hintText: '',
+                  //                       ),
+                  //                     ),
+                  //                     if (_searchController.text.isEmpty)
+                  //                       Row(
+                  //                         children: [
+                  //                           IgnorePointer(
+                  //                             child:
+                  //                                 ValueListenableBuilder<int>(
+                  //                               valueListenable:
+                  //                                   _homeSearchHintIndex,
+                  //                               builder:
+                  //                                   (context, hintIndex, _) {
+                  //                                 return AnimatedSwitcher(
+                  //                                   duration: const Duration(
+                  //                                       milliseconds: 400),
+                  //                                   transitionBuilder:
+                  //                                       (child, animation) {
+                  //                                     return SlideTransition(
+                  //                                       position: Tween<Offset>(
+                  //                                         begin: const Offset(
+                  //                                             0, 0.5),
+                  //                                         end: Offset.zero,
+                  //                                       ).animate(animation),
+                  //                                       child: FadeTransition(
+                  //                                         opacity: animation,
+                  //                                         child: child,
+                  //                                       ),
+                  //                                     );
+                  //                                   },
+                  //                                   child: Text(
+                  //                                     _homeSearchHints[
+                  //                                         hintIndex %
+                  //                                             _homeSearchHints
+                  //                                                 .length],
+                  //                                     key: ValueKey(hintIndex),
+                  //                                     style: TextStyle(
+                  //                                       color: Colors.white60,
+                  //                                       fontSize:
+                  //                                           screenWidth * 0.04,
+                  //                                     ),
+                  //                                   ),
+                  //                                 );
+                  //                               },
+                  //                             ),
+                  //                           ),
+                  //                         ],
+                  //                       ),
+                  //                   ],
+                  //                 ),
+                  //                 if (_searchQuery.isNotEmpty)
+                  //                   IconButton(
+                  //                     icon: Icon(
+                  //                       Icons.close,
+                  //                       color: Colors.white70,
+                  //                       size: screenWidth * 0.05,
+                  //                     ),
+                  //                     onPressed: () {
+                  //                       setState(() {
+                  //                         _searchController.clear();
+                  //                         _searchQuery = '';
+                  //                       });
+                  //                       FocusScope.of(context).unfocus();
+                  //                     },
+                  //                   ),
+                  //               ],
+                  //             ),
+                  //           ),
+                  //         ),
+                  //       ],
+                  //     ),
+                  //   ),
+                  // ),
+
                   Expanded(
                     child: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: screenWidth * 0.04,
-                        vertical: screenHeight * 0.005,
-                      ),
+                      // 1. Outer Container creates the Gradient Border
                       decoration: BoxDecoration(
-                        color: Colors.black45,
-                        // const Color(0xff474747),
+                        gradient: const LinearGradient(
+                          colors: [
+                            Color(0xFFE5C158), // Light Gold
+                            Color(0xFFAC8E3F), // Brand Gold
+                            Color(0xFF5A4418), // Deep Bronze / Shadow
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
                         borderRadius: BorderRadius.circular(30),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.search,
-                            color: Colors.white60,
-                            size: screenWidth * 0.06,
-                          ),
-                          SizedBox(width: screenWidth * 0.03),
-                          Expanded(
-                            child: SizedBox(
-                              height: 50,
-                              child: Stack(
-                                alignment: Alignment.centerRight,
-                                children: [
-                                  Stack(
-                                    alignment: Alignment.centerLeft,
-                                    children: [
-                                      TextField(
-                                        controller: _searchController,
-                                        onChanged: (value) {
-                                          setState(() {
-                                            _searchQuery = value.trim();
-                                          });
-                                        },
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: screenWidth * 0.04,
-                                        ),
-                                        cursorColor: Colors.white,
-                                        decoration:
-                                            const InputDecoration.collapsed(
-                                          hintText: '',
-                                        ),
-                                      ),
-                                      if (_searchController.text.isEmpty)
-                                        Row(
-                                          children: [
-                                            IgnorePointer(
-                                              child: AnimatedSwitcher(
-                                                duration: const Duration(
-                                                    milliseconds: 400),
-                                                transitionBuilder:
-                                                    (child, animation) {
-                                                  return SlideTransition(
-                                                    position: Tween<Offset>(
-                                                      begin:
-                                                          const Offset(0, 0.5),
-                                                      end: Offset.zero,
-                                                    ).animate(animation),
-                                                    child: FadeTransition(
-                                                      opacity: animation,
-                                                      child: child,
-                                                    ),
-                                                  );
-                                                },
-                                                child: Text(
-                                                  _homeSearchHints[
-                                                      _homeSearchHintIndex %
-                                                          _homeSearchHints
-                                                              .length],
-                                                  key: ValueKey(
-                                                      _homeSearchHintIndex),
-                                                  style: TextStyle(
-                                                    color: Colors.white60,
-                                                    fontSize:
-                                                        screenWidth * 0.04,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                    ],
-                                  ),
-                                  if (_searchQuery.isNotEmpty)
-                                    IconButton(
-                                      icon: Icon(
-                                        Icons.close,
-                                        color: Colors.white70,
-                                        size: screenWidth * 0.05,
-                                      ),
-                                      onPressed: () {
-                                        setState(() {
-                                          _searchController.clear();
-                                          _searchQuery = '';
-                                        });
-                                        FocusScope.of(context).unfocus();
-                                      },
-                                    ),
-                                ],
-                              ),
-                            ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFFAC8E3F).withOpacity(0.18),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
                           ),
                         ],
+                      ),
+                      padding: const EdgeInsets.all(
+                          1.5), // <-- Gradient border width (1.0 to 1.5 px)
+                      child: Container(
+                        // 2. Inner Container holds the background and search field content
+                        padding: EdgeInsets.symmetric(
+                          horizontal: screenWidth * 0.04,
+                          vertical: screenHeight * 0.005,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(
+                              0xFF141418), // Inner search bar background color
+                          borderRadius: BorderRadius.circular(
+                              28.5), // outer radius - padding
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.search,
+                              color: Colors.white60,
+                              size: screenWidth * 0.06,
+                            ),
+                            SizedBox(width: screenWidth * 0.03),
+                            Expanded(
+                              child: SizedBox(
+                                height: 50,
+                                child: Stack(
+                                  alignment: Alignment.centerRight,
+                                  children: [
+                                    Stack(
+                                      alignment: Alignment.centerLeft,
+                                      children: [
+                                        TextField(
+                                          controller: _searchController,
+                                          onChanged: (value) {
+                                            setState(() {
+                                              _searchQuery = value.trim();
+                                            });
+                                          },
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: screenWidth * 0.04,
+                                          ),
+                                          cursorColor: const Color(0xFFE5C158),
+                                          decoration:
+                                              const InputDecoration.collapsed(
+                                            hintText: '',
+                                          ),
+                                        ),
+                                        if (_searchController.text.isEmpty)
+                                          Row(
+                                            children: [
+                                              IgnorePointer(
+                                                child:
+                                                    ValueListenableBuilder<int>(
+                                                  valueListenable:
+                                                      _homeSearchHintIndex,
+                                                  builder:
+                                                      (context, hintIndex, _) {
+                                                    return AnimatedSwitcher(
+                                                      duration: const Duration(
+                                                          milliseconds: 400),
+                                                      transitionBuilder:
+                                                          (child, animation) {
+                                                        return SlideTransition(
+                                                          position:
+                                                              Tween<Offset>(
+                                                            begin: const Offset(
+                                                                0, 0.5),
+                                                            end: Offset.zero,
+                                                          ).animate(animation),
+                                                          child: FadeTransition(
+                                                            opacity: animation,
+                                                            child: child,
+                                                          ),
+                                                        );
+                                                      },
+                                                      child: Text(
+                                                        _homeSearchHints[
+                                                            hintIndex %
+                                                                _homeSearchHints
+                                                                    .length],
+                                                        key:
+                                                            ValueKey(hintIndex),
+                                                        style: TextStyle(
+                                                          color: Colors.white60,
+                                                          fontSize:
+                                                              screenWidth *
+                                                                  0.04,
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                      ],
+                                    ),
+                                    if (_searchQuery.isNotEmpty)
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.close,
+                                          color: Colors.white70,
+                                          size: screenWidth * 0.05,
+                                        ),
+                                        onPressed: () {
+                                          setState(() {
+                                            _searchController.clear();
+                                            _searchQuery = '';
+                                          });
+                                          FocusScope.of(context).unfocus();
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1182,45 +1430,47 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   SizedBox(height: screenHeight * 0.02),
               ],
               // Upcoming Events Section - show shimmer if either events or talents are loading
-              if (isLoading)
-                _buildUpcomingEventsShimmer(screenWidth, screenHeight)
-              else if (eventsState.events.isNotEmpty)
+              if (isLoading) ...[
+                _buildUpcomingEventsShimmer(screenWidth, screenHeight),
+                SizedBox(height: screenHeight * 0.02),
+              ] else if (eventsState.events.isNotEmpty) ...[
                 _buildUpcomingEventsSection(screenWidth, screenHeight),
-              // SizedBox(height: screenHeight * 0.01),
-              isLoading
-                  ? Align(
-                      alignment: AlignmentGeometry.centerLeft,
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                            horizontal: screenWidth * 0.04),
-                        child: ShimmerWidget.rectangular(
-                          height: screenHeight * 0.025,
-                          width: screenWidth * 0.4,
-                        ),
-                      ),
-                    )
-                  : Row(
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                              horizontal: screenWidth * 0.04),
-                          child: Text(
-                            'Popular Categories',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: screenWidth * 0.04,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            textScaler: const TextScaler.linear(1.0),
-                          ),
-                        ),
-                      ],
+                SizedBox(height: screenHeight * 0.02),
+              ],
+              // Popular Categories Section - only show if loading (shimmer) or when categories are available
+              if (isLoading) ...[
+                Align(
+                  alignment: AlignmentGeometry.centerLeft,
+                  child: Padding(
+                    padding:
+                        EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
+                    child: ShimmerWidget.rectangular(
+                      height: screenHeight * 0.025,
+                      width: screenWidth * 0.4,
                     ),
-
-              SizedBox(height: screenHeight * 0.01),
-
-              // Category Chips - only show if not loading
-              if (!isLoading)
+                  ),
+                ),
+                SizedBox(height: screenHeight * 0.01),
+              ] else if (talentsState.categories.any((category) =>
+                  (category['name'] ?? '').toString().trim().isNotEmpty)) ...[
+                Row(
+                  children: [
+                    Padding(
+                      padding:
+                          EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
+                      child: Text(
+                        'Popular Categories',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: screenWidth * 0.04,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        textScaler: const TextScaler.linear(1.0),
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: screenHeight * 0.01),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
                   child: Align(
@@ -1251,6 +1501,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ),
                 ),
+              ],
 
               // Applied event types from filter — label + selected chips only (X clears)
               if (!isLoading && exploreFilter.eventTypeNames.isNotEmpty) ...[
@@ -1380,7 +1631,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         SizedBox(height: screenHeight * 0.015),
         SizedBox(
-          height: screenWidth * 0.28 + 62,
+          height: screenWidth * 0.28 + 70,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
@@ -1544,18 +1795,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         // Section header
         Padding(
           padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-          child: Text(
-            change ? 'Search Results' : 'All Stars',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: screenWidth * 0.05,
-              fontWeight: FontWeight.bold,
-            ),
-            textScaler: const TextScaler.linear(1.0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    change ? 'Search Results' : 'All Stars',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: screenWidth * 0.052,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: -0.2,
+                    ),
+                    textScaler: const TextScaler.linear(1.0),
+                  ),
+                  if (!change) ...[
+                    const SizedBox(width: 6),
+                    const Text('✨', style: TextStyle(fontSize: 14)),
+                  ],
+                ],
+              ),
+              if (!change && sourceTalents.isNotEmpty)
+                Text(
+                  '${sourceTalents.length} Talents',
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.5),
+                    fontSize: screenWidth * 0.032,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  textScaler: const TextScaler.linear(1.0),
+                ),
+            ],
           ),
         ),
-
-        // SizedBox(height: screenHeight * 0.015),
 
         // Grid of all talents
         Padding(
@@ -1570,7 +1843,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   isTablet ? screenWidth * 0.02 : screenWidth * 0.03,
               mainAxisSpacing:
                   isTablet ? screenWidth * 0.02 : screenWidth * 0.03,
-              childAspectRatio: isTablet ? 0.7 : 0.65,
+              childAspectRatio: isTablet ? 0.72 : 0.65,
             ),
             itemCount: sourceTalents.length,
             itemBuilder: (context, index) {
@@ -2052,7 +2325,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final avatarSize = screenWidth * 0.28;
 
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () {
+        HapticFeedback.lightImpact();
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -2063,67 +2338,183 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       },
       child: Container(
-        width: avatarSize + 8,
+        width: avatarSize + 14,
         margin: EdgeInsets.only(right: screenWidth * 0.04),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              width: avatarSize,
-              height: avatarSize,
+              width: avatarSize + 6,
+              height: avatarSize + 6,
               child: Stack(
                 clipBehavior: Clip.none,
+                alignment: Alignment.center,
                 children: [
-                  ClipOval(
-                    child: imageUrl != null
-                        ? Image.network(
-                            imageUrl,
-                            width: avatarSize,
-                            height: avatarSize,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return Image.asset(
-                                'assets/images/placeholder.png',
-                                width: avatarSize,
-                                height: avatarSize,
+                  // 1. Rainbow Gradient Story Ring with Ambient Glow
+                  Container(
+                    width: avatarSize + 6,
+                    height: avatarSize + 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: AppColors.rainbowGradient,
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFFE931E).withOpacity(0.32),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    padding: const EdgeInsets.all(2.5), // Rainbow ring width
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xFF131313), // App background gap ring
+                      ),
+                      padding: const EdgeInsets.all(2.0),
+                      child: ClipOval(
+                        child: imageUrl != null && imageUrl.isNotEmpty
+                            ? Image.network(
+                                imageUrl,
                                 fit: BoxFit.cover,
-                              );
-                            },
-                          )
-                        : Image.asset(
-                            'assets/images/placeholder.png',
-                            width: avatarSize,
-                            height: avatarSize,
-                            fit: BoxFit.cover,
-                          ),
+                                errorBuilder: (context, error, stackTrace) {
+                                  return Image.asset(
+                                    'assets/images/placeholder.png',
+                                    fit: BoxFit.cover,
+                                  );
+                                },
+                              )
+                            : Image.asset(
+                                'assets/images/placeholder.png',
+                                fit: BoxFit.cover,
+                              ),
+                      ),
+                    ),
                   ),
+
+                  // 2. Compact Top-Right Heart Badge
                   Positioned(
-                    top: 0,
+                    top: -2,
                     right: -2,
-                    child: _heartBadge(likeCount, screenWidth, compact: true),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xE614141A),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Colors.white.withOpacity(0.12),
+                          width: 0.8,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.4),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.favorite_rounded,
+                            color: Color(0xFFFF3366),
+                            size: 10,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            '$likeCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            textScaler: const TextScaler.linear(1.0),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // 3. Trending Flame Pill Badge at Bottom Center
+                  Positioned(
+                    bottom: -3,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [
+                            Color(0xFFFE931E),
+                            Color(0xFFFF5E00),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Colors.white.withOpacity(0.2),
+                          width: 0.8,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFFFE931E).withOpacity(0.45),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.local_fire_department_rounded,
+                            color: Colors.white,
+                            size: 10,
+                          ),
+                          SizedBox(width: 2.5),
+                          Text(
+                            'HOT',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                            ),
+                            textScaler: TextScaler.linear(1.0),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-            SizedBox(height: screenHeight * 0.008),
+            const SizedBox(height: 8),
             Text(
-              '$name ✨',
+              name,
               style: TextStyle(
                 color: Colors.white,
-                fontSize: screenWidth * 0.032,
-                fontWeight: FontWeight.w600,
+                fontSize: screenWidth * 0.033,
+                fontWeight: FontWeight.bold,
+                letterSpacing: -0.1,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               textScaler: const TextScaler.linear(1.0),
             ),
+            const SizedBox(height: 1),
             Text(
               category,
               style: TextStyle(
-                color: Colors.white54,
+                color: const Color(0xFFFE931E),
                 fontSize: screenWidth * 0.026,
+                fontWeight: FontWeight.w600,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -2142,10 +2533,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final category = _getRolesLabel(talent);
     final likeCount = _parseLikeCount(talent);
     final imageUrl = _talentImageUrl(talent);
-    final cardHeight = screenWidth * 0.52;
+    final cardHeight = (screenWidth * 0.56).clamp(215.0, 260.0);
 
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () {
+        HapticFeedback.lightImpact();
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -2155,15 +2548,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         );
       },
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: SizedBox(
-          width: double.infinity,
-          height: cardHeight,
+      child: Container(
+        width: double.infinity,
+        height: cardHeight,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1B1B24),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: Colors.white.withOpacity(0.10),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.45),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(21),
           child: Stack(
             fit: StackFit.expand,
             children: [
-              imageUrl != null
+              // 1. Background Talent Image
+              imageUrl != null && imageUrl.isNotEmpty
                   ? Image.network(
                       imageUrl,
                       fit: BoxFit.cover,
@@ -2178,99 +2587,214 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       'assets/images/placeholder.png',
                       fit: BoxFit.cover,
                     ),
+
+              // 2. Multi-stop Deep Gradient Scrim
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: cardHeight * 0.45,
+                height: cardHeight * 0.65,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.35, 0.65, 1.0],
                       colors: [
                         Colors.transparent,
-                        Colors.black.withOpacity(0.85),
+                        const Color(0x59000000),
+                        const Color(0xCC000000),
+                        const Color(0xF2121216),
                       ],
                     ),
                   ),
                 ),
               ),
+
+              // 3. Top-Left "MOST LOVED" Pill Badge
+              Positioned(
+                top: 12,
+                left: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [
+                        Color(0xFFFF3366),
+                        Color(0xFFFF5E00),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFFF3366).withOpacity(0.40),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.favorite_rounded,
+                        color: Colors.white,
+                        size: 11,
+                      ),
+                      SizedBox(width: 4),
+                      Text(
+                        'MOST LOVED',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
+                        ),
+                        textScaler: TextScaler.linear(1.0),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // 4. Top-Right Glassmorphic Likes Counter
               Positioned(
                 top: 12,
                 right: 12,
-                child: _heartBadge(likeCount, screenWidth),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xD90E0E14),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.15),
+                      width: 0.8,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.4),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.favorite_rounded,
+                        color: Color(0xFFFF3366),
+                        size: 12,
+                      ),
+                      const SizedBox(width: 4.5),
+                      Text(
+                        '$likeCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        textScaler: const TextScaler.linear(1.0),
+                      ),
+                    ],
+                  ),
+                ),
               ),
+
+              // 5. Bottom Info Row with Details & Action Button
               Positioned(
                 left: 16,
                 right: 16,
                 bottom: 14,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text(
-                      '$name ✨',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: screenWidth * 0.042,
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (category.trim().isNotEmpty) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFE931E).withOpacity(0.20),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: const Color(0xFFFE931E).withOpacity(0.45),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Text(
+                                category.toUpperCase(),
+                                style: const TextStyle(
+                                  color: Color(0xFFFE931E),
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textScaler: const TextScaler.linear(1.0),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                          ],
+
+                          // Talent Name with Verified Badge
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  name,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: -0.3,
+                                    shadows: [
+                                      Shadow(
+                                        color: Colors.black87,
+                                        blurRadius: 6,
+                                        offset: Offset(0, 1.5),
+                                      ),
+                                    ],
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textScaler: const TextScaler.linear(1.0),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.all(1.5),
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFF1E88E5),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.check_rounded,
+                                  color: Colors.white,
+                                  size: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textScaler: const TextScaler.linear(1.0),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      category,
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: screenWidth * 0.032,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textScaler: const TextScaler.linear(1.0),
-                    ),
-                  ],
+                    const SizedBox(width: 12),
+
+                    // Circular Action Arrow Button
+                       ],
                 ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _heartBadge(int likeCount, double screenWidth,
-      {bool compact = false}) {
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 6 : 8,
-        vertical: compact ? 3 : 5,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xE6121212),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.favorite,
-            color: const Color(0xFFE53935),
-            size: compact ? 11 : 13,
-          ),
-          const SizedBox(width: 4),
-          Text(
-            '$likeCount',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: compact ? screenWidth * 0.026 : screenWidth * 0.03,
-              fontWeight: FontWeight.w600,
-            ),
-            textScaler: const TextScaler.linear(1.0),
-          ),
-        ],
       ),
     );
   }
@@ -2434,27 +2958,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return const SizedBox.shrink();
     }
 
+    final isTablet = screenWidth > 600;
+    final cardWidth = isTablet
+        ? (screenWidth * 0.40).clamp(340.0, 480.0)
+        : (screenWidth * 0.74).clamp(280.0, 330.0);
+    final cardHeight = cardWidth * (9 / 16);
+    final hPad = isTablet ? 24.0 : screenWidth * 0.04;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-          child: Text(
-            'Upcoming event',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: screenWidth * 0.06,
-              fontWeight: FontWeight.w600,
-            ),
-            textScaler: const TextScaler.linear(1.0),
+          padding: EdgeInsets.symmetric(horizontal: hPad),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Upcoming event',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: isTablet
+                      ? 22.0
+                      : (screenWidth * 0.052).clamp(18.0, 22.0),
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: -0.2,
+                ),
+                textScaler: const TextScaler.linear(1.0),
+              ),
+              if (isTablet && visibleEvents.isNotEmpty)
+                Text(
+                  '${visibleEvents.length} Events',
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.5),
+                    fontSize: 14.0,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  textScaler: const TextScaler.linear(1.0),
+                ),
+            ],
           ),
         ),
-        SizedBox(height: screenHeight * 0.01),
+        SizedBox(height: isTablet ? 14 : screenHeight * 0.012),
         SizedBox(
-          height: screenWidth * 0.62 * (9 / 16), // 16:9 aspect ratio
+          height: cardHeight,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
+            padding: EdgeInsets.symmetric(horizontal: hPad),
             itemCount: visibleEvents.length,
             itemBuilder: (context, index) {
               return _buildEventCard(
@@ -2466,7 +3015,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             },
           ),
         ),
-        // SizedBox(height: screenHeight * 0.02),
       ],
     );
   }
@@ -2474,7 +3022,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget _buildEventCard(Map<String, dynamic> eventData, double screenWidth,
       double screenHeight, int index) {
     final event = eventData['event_data'];
-    final talents = eventData['talents'] as List<Map<String, dynamic>>;
+    final talents = eventData['talents'] as List<Map<String, dynamic>>? ?? [];
 
     final String eventName = event['user_event_name'] ?? 'Event';
     final String eventDateStr = event['event_date'] ?? '';
@@ -2519,14 +3067,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         final now = DateTime.now();
         daysLeft = eventDate.difference(now).inDays;
       } catch (e) {
-        print('Error calculating days left: $e');
+        // Ignored
       }
     }
 
     // Helper function to get talent image URL
-    String? _getTalentImageUrl(int index) {
-      if (index >= talents.length) return null;
-      final talent = talents[index];
+    String? getTalentImageUrl(int idx) {
+      if (idx >= talents.length) return null;
+      final talent = talents[idx];
       if (talent['assets'] != null && talent['assets'] is List) {
         final assets = talent['assets'] as List;
         if (assets.isNotEmpty && assets[0]['image_source'] != null) {
@@ -2536,21 +3084,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return null;
     }
 
+    final isTablet = screenWidth > 600;
     final int visibleTalents = talents.length > 2 ? 2 : talents.length;
-    final double avatarDiameter = screenWidth * 0.08;
-    final double avatarSpacing = screenWidth * 0.055;
+    final double avatarDiameter = isTablet ? 38.0 : 32.0;
+    final double avatarSpacing = isTablet ? 26.0 : 22.0;
     final double avatarsWidth = talents.length > 2
-        ? avatarDiameter +
-            avatarSpacing +
-            avatarDiameter * 0.7 +
-            avatarSpacing * 0.5
+        ? (2 * avatarSpacing) + (avatarDiameter * 0.75)
         : visibleTalents <= 1
             ? avatarDiameter
-            : avatarDiameter + (visibleTalents - 1) * avatarSpacing;
+            : avatarSpacing + avatarDiameter;
+
+    final cardWidth = isTablet
+        ? (screenWidth * 0.40).clamp(340.0, 480.0)
+        : (screenWidth * 0.74).clamp(280.0, 330.0);
+    final cardHeight = cardWidth * (9 / 16);
+    final cardMargin = isTablet ? 18.0 : screenWidth * 0.035;
 
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () {
-        // Navigate to event detail screen
+        HapticFeedback.lightImpact();
         final dynamic idDynamic = event['event_id'];
         int? eventId;
         if (idDynamic is int) {
@@ -2570,188 +3123,268 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       },
       child: Container(
-        width: screenWidth * 0.55,
-        margin: EdgeInsets.only(right: screenWidth * 0.02),
-        child: Stack(
-          children: [
-            // Background image - alternate between events.png and events_2.png
-            ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: Image.asset(
+        width: cardWidth,
+        height: cardHeight,
+        margin: EdgeInsets.only(right: cardMargin),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1B1B24),
+          borderRadius: BorderRadius.circular(isTablet ? 24 : 22),
+          border: Border.all(
+            color: Colors.white.withOpacity(0.12),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.45),
+              blurRadius: 14,
+              offset: const Offset(0, 5),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(isTablet ? 23 : 21),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 1. Background image
+              Image.asset(
                 index % 2 == 0
                     ? 'assets/images/events.png'
                     : 'assets/images/events_2.png',
-                width: screenWidth * 0.55,
-                height: screenWidth * 0.55 * (9 / 16),
                 fit: BoxFit.cover,
               ),
-            ),
-            // Event details overlay
-            Positioned.fill(
-              child: Padding(
-                padding: EdgeInsets.all(screenWidth * 0.025),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    return ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: constraints.maxHeight,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Talent profile images
-                          Row(
-                            mainAxisSize: MainAxisSize.max,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+
+              // 2. Multi-stop Deep Contrast Gradient Scrim
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.35, 0.70, 1.0],
+                      colors: [
+                        Colors.black.withOpacity(0.35),
+                        Colors.black.withOpacity(0.45),
+                        Colors.black.withOpacity(0.80),
+                        const Color(0xF2121218),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+
+              // 3. Foreground Content
+              Padding(
+                padding: isTablet
+                    ? const EdgeInsets.all(18)
+                    : const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    // Top Row: Overlapping Avatars & Days Left Badge
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Talent Avatars
+                        SizedBox(
+                          height: avatarDiameter,
+                          width: avatarsWidth,
+                          child: Stack(
+                            clipBehavior: Clip.none,
                             children: [
-                              SizedBox(
-                                height: avatarDiameter,
-                                width: avatarsWidth,
-                                child: Stack(
-                                  children: [
-                                    // Show first 2 profile images
-                                    for (int i = 0; i < visibleTalents; i++)
-                                      Positioned(
-                                        left: i * screenWidth * 0.055,
-                                        child: ProfileImageWidget(
-                                          imageUrl: _getTalentImageUrl(i),
-                                          size: screenWidth * 0.08,
-                                          borderColor: Colors.white,
-                                          borderWidth: 1.5,
+                              for (int i = 0; i < visibleTalents; i++)
+                                Positioned(
+                                  left: i * avatarSpacing,
+                                  child: Container(
+                                    width: avatarDiameter,
+                                    height: avatarDiameter,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.4),
+                                          blurRadius: 4,
+                                          offset: const Offset(0, 2),
                                         ),
-                                      ),
-                                    // Show +N indicator if more than 2 talents
-                                    if (talents.length > 2)
-                                      Positioned(
-                                        left: 2 * screenWidth * 0.055 +
-                                            (screenWidth * 0.08 -
-                                                    screenWidth * 0.08 * 0.7) /
-                                                2,
-                                        top: (screenWidth * 0.08 -
-                                                screenWidth * 0.08 * 0.7) /
-                                            2,
-                                        child: Container(
-                                          width: screenWidth * 0.08 * 0.7,
-                                          height: screenWidth * 0.08 * 0.7,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            gradient: LinearGradient(
-                                              colors: [
-                                                Color(0xFF0014E6),
-                                                Color(0xFF000B80),
-                                              ],
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                            ),
-                                            border: Border.all(
-                                              color: Colors.transparent,
-                                              width: 2,
-                                            ),
-                                          ),
-                                          child: Center(
-                                            child: Text(
-                                              '+${talents.length - 2}',
-                                              style: TextStyle(
-                                                color: Colors.white,
-                                                fontSize: screenWidth * 0.025,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                              textScaler:
-                                                  const TextScaler.linear(1.0),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              // Days left
-                              Flexible(
-                                child: Container(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: screenWidth * 0.03,
-                                    vertical: screenWidth * 0.015,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    gradient: AppColors.rainbowGradient,
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: Text(
-                                    daysLeft == 0
-                                        ? 'Today'
-                                        : daysLeft == 1
-                                            ? 'Tomorrow'
-                                            : '$daysLeft days left',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: screenWidth * 0.03,
-                                      fontWeight: FontWeight.w600,
+                                      ],
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textScaler: const TextScaler.linear(1.0),
+                                    child: ProfileImageWidget(
+                                      imageUrl: getTalentImageUrl(i),
+                                      size: avatarDiameter,
+                                      autoTabletAdapt: false,
+                                      borderColor: Colors.white,
+                                      borderWidth: isTablet ? 2.0 : 1.8,
+                                    ),
                                   ),
                                 ),
+                              if (talents.length > 2)
+                                Positioned(
+                                  left: 2 * avatarSpacing,
+                                  top: (avatarDiameter -
+                                          (avatarDiameter * 0.75)) /
+                                      2,
+                                  child: Container(
+                                    width: avatarDiameter * 0.75,
+                                    height: avatarDiameter * 0.75,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: const LinearGradient(
+                                        colors: [
+                                          Color(0xFFFE931E),
+                                          Color(0xFFFF5E00),
+                                        ],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      ),
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 1.5,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.3),
+                                          blurRadius: 4,
+                                        ),
+                                      ],
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        '+${talents.length - 2}',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: isTablet ? 11.0 : 9.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                        textScaler:
+                                            const TextScaler.linear(1.0),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+
+                        // Days Left Pill Badge
+                        Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isTablet ? 12 : 9,
+                            vertical: isTablet ? 5.5 : 4,
+                          ),
+                          decoration: BoxDecoration(
+                            gradient: AppColors.rainbowGradient,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.35),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
                               ),
                             ],
                           ),
-                          SizedBox(height: screenWidth * 0.025),
-                          // Event name
-                          SizedBox(
-                            width: constraints.maxWidth,
-                            child: Text(
-                              eventName,
-                              style: TextStyle(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.access_time_filled_rounded,
                                 color: Colors.white,
-                                fontSize: screenWidth * 0.042,
-                                fontWeight: FontWeight.bold,
+                                size: isTablet ? 13 : 11,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textScaler: const TextScaler.linear(1.0),
-                            ),
-                          ),
-                          SizedBox(height: screenWidth * 0.012),
-                          // Event date and time
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.calendar_today,
-                                color: Colors.white70,
-                                size: screenWidth * 0.028,
-                              ),
-                              SizedBox(width: screenWidth * 0.01),
-                              Expanded(
-                                child: Text(
-                                  '$formattedDate | $eventTime',
-                                  style: TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: screenWidth * 0.025,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textScaler: const TextScaler.linear(1.0),
+                              const SizedBox(width: 4.5),
+                              Text(
+                                daysLeft == 0
+                                    ? 'Today'
+                                    : daysLeft == 1
+                                        ? 'Tomorrow'
+                                        : '$daysLeft days left',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: isTablet ? 11.5 : 10.0,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.3,
                                 ),
+                                textScaler: const TextScaler.linear(1.0),
                               ),
                             ],
                           ),
-                          SizedBox(height: screenWidth * 0.008),
-                          // Event location
+                        ),
+                      ],
+                    ),
+
+                    // Bottom Details Section
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Event Name
+                        Text(
+                          eventName,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: isTablet ? 19.5 : 16.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
+                            shadows: const [
+                              Shadow(
+                                color: Colors.black87,
+                                blurRadius: 6,
+                                offset: Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textScaler: const TextScaler.linear(1.0),
+                        ),
+                        SizedBox(height: isTablet ? 6 : 4),
+
+                        // Date & Time Row
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.calendar_month_rounded,
+                              color: const Color(0xFFFE931E),
+                              size: isTablet ? 16 : 13,
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                eventTime.isNotEmpty
+                                    ? '$formattedDate · $eventTime'
+                                    : formattedDate,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: isTablet ? 13.0 : 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textScaler: const TextScaler.linear(1.0),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        // Location Row
+                        if (eventLocation.isNotEmpty) ...[
+                          SizedBox(height: isTablet ? 4 : 2.5),
                           Row(
                             children: [
                               Icon(
-                                Icons.location_on,
+                                Icons.location_on_rounded,
                                 color: Colors.white70,
-                                size: screenWidth * 0.028,
+                                size: isTablet ? 16 : 13,
                               ),
-                              SizedBox(width: screenWidth * 0.01),
+                              const SizedBox(width: 5),
                               Expanded(
                                 child: Text(
                                   eventLocation,
                                   style: TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: screenWidth * 0.025,
+                                    color: Colors.white.withOpacity(0.85),
+                                    fontSize: isTablet ? 12.5 : 11.0,
+                                    fontWeight: FontWeight.w500,
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -2761,43 +3394,51 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             ],
                           ),
                         ],
-                      ),
-                    );
-                  },
+                      ],
+                    ),
+                  ],
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildUpcomingEventsShimmer(double screenWidth, double screenHeight) {
+    final isTablet = screenWidth > 600;
+    final cardWidth = isTablet
+        ? (screenWidth * 0.40).clamp(340.0, 480.0)
+        : (screenWidth * 0.74).clamp(280.0, 330.0);
+    final cardHeight = cardWidth * (9 / 16);
+    final hPad = isTablet ? 24.0 : screenWidth * 0.04;
+    final cardMargin = isTablet ? 18.0 : screenWidth * 0.035;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
+          padding: EdgeInsets.symmetric(horizontal: hPad),
           child: ShimmerWidget.rectangular(
             height: screenHeight * 0.025,
-            width: screenWidth * 0.4,
+            width: isTablet ? 220 : screenWidth * 0.4,
           ),
         ),
-        SizedBox(height: screenHeight * 0.015),
+        SizedBox(height: isTablet ? 14 : screenHeight * 0.015),
         SizedBox(
-          height: screenWidth * 0.62 * (9 / 16), // 16:9 aspect ratio
+          height: cardHeight,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
+            padding: EdgeInsets.symmetric(horizontal: hPad),
             itemCount: 2,
             itemBuilder: (context, index) {
               return Container(
-                width: screenWidth * 0.62,
-                margin: EdgeInsets.only(right: screenWidth * 0.04),
+                width: cardWidth,
+                margin: EdgeInsets.only(right: cardMargin),
                 child: ShimmerWidget.rectangular(
-                  height: screenWidth * 0.62 * (9 / 16), // 16:9 aspect ratio
-                  borderRadius: 20,
+                  height: cardHeight,
+                  borderRadius: isTablet ? 24 : 22,
                 ),
               );
             },

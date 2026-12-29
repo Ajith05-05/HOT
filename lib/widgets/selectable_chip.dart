@@ -70,22 +70,29 @@ class SelectableChip extends StatelessWidget {
           color: fill,
           borderRadius: radius,
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                color: textColor,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                fontSize: resolvedFontSize,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: screenWidth * 0.88),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: textColor,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    fontSize: resolvedFontSize,
+                  ),
+                ),
               ),
-            ),
-            if (trailing != null) ...[
-              const SizedBox(width: 8),
-              trailing!,
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing!,
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -108,23 +115,30 @@ class SelectableChip extends StatelessWidget {
                   color: isSelected ? _selectedFill : _unselectedFill,
                   borderRadius: radius,
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      label,
-                      style: TextStyle(
-                        color: isSelected ? Colors.white : _unselectedText,
-                        fontWeight:
-                            isSelected ? FontWeight.w600 : FontWeight.w500,
-                        fontSize: resolvedFontSize,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: screenWidth * 0.88),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: isSelected ? Colors.white : _unselectedText,
+                            fontWeight:
+                                isSelected ? FontWeight.w600 : FontWeight.w500,
+                            fontSize: resolvedFontSize,
+                          ),
+                        ),
                       ),
-                    ),
-                    if (trailing != null) ...[
-                      const SizedBox(width: 8),
-                      trailing!,
+                      if (trailing != null) ...[
+                        const SizedBox(width: 8),
+                        trailing!,
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),

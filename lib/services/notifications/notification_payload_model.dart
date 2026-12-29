@@ -57,5 +57,12 @@ class NotificationPayload {
   }
 
   bool get isGroupChat => chatType == 'group';
-  bool get isValid => (orderId != null && orderNumber.isNotEmpty) || eventId != null;
+  bool get isChat =>
+      type.toLowerCase() == 'chat' ||
+      type.toLowerCase().contains('chat') ||
+      chatType == 'customer_talent' ||
+      chatType == 'talent_pr' ||
+      chatType == 'customer_pr' ||
+      chatType == 'group';
+  bool get isValid => (orderId != null && orderId! > 0) || (eventId != null && eventId! > 0);
 }

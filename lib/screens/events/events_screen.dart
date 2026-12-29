@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,10 +10,11 @@ import 'package:house_of_talent/screens/events/event_detail_screen.dart';
 import 'package:house_of_talent/screens/events/event_history_screen.dart';
 import 'package:house_of_talent/screens/events/events_providers.dart';
 import 'package:house_of_talent/screens/plans/choose_plan_screen.dart';
+import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
-import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:house_of_talent/widgets/shimmer_widgets.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 
 class EventsScreen extends ConsumerStatefulWidget {
   const EventsScreen({super.key});
@@ -30,6 +31,10 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    HttpLogger.logEvent(
+      'EventsScreen.initState',
+      'My Events screen mounted; triggering eventsProvider.fetchEvents()',
+    );
     // Trigger the initial fetch via Riverpod so the data is stored in global state.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(eventsProvider.notifier).fetchEvents();
@@ -266,49 +271,76 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Subtitle
+              // Header & Stats Row
               Padding(
-                padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-                child: Text(
-                  'Manage and track your created events.',
-                  maxLines: 2,
-                  style: TextStyle(
-                    color: Colors.grey[400],
-                    fontSize: screenWidth * 0.04,
-                  ),
-                  textScaleFactor: 1.0,
+                padding: EdgeInsets.fromLTRB(
+                  screenWidth * 0.04,
+                  screenWidth * 0.025,
+                  screenWidth * 0.04,
+                  screenWidth * 0.015,
                 ),
-              ),
-              Padding(
-                padding: EdgeInsets.all(screenHeight * 0.015),
-                child: Container(
-                  height: 1.5,
-                  decoration: BoxDecoration(
-                      gradient: LinearGradient(colors: [
-                    Colors.grey[700]!,
-                    Colors.grey[800]!,
-                    Colors.transparent
-                  ])),
-                ),
-              ),
-
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Event List',
-                      style: TextStyle(
-                        color: Colors.grey[400],
-                        fontSize: screenWidth * 0.05,
-                        fontWeight: FontWeight.bold,
-                        height: 1.5,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                'My Events',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: screenWidth * 0.054,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: -0.3,
+                                ),
+                                textScaler: const TextScaler.linear(1.0),
+                              ),
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.06),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: const Color(0xFFFE931E).withOpacity(0.4),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Text(
+                                  '${eventsState.events.length} Active',
+                                  style: const TextStyle(
+                                    color: Color(0xFFFE931E),
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  textScaler: const TextScaler.linear(1.0),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            'Manage and track your created events',
+                            style: TextStyle(
+                              color: Colors.grey[400],
+                              fontSize: screenWidth * 0.032,
+                            ),
+                            textScaler: const TextScaler.linear(1.0),
+                          ),
+                        ],
                       ),
-                      textScaleFactor: 1.0,
                     ),
                     GestureDetector(
                       onTap: () {
+                        HttpLogger.logEvent(
+                          'EventsScreen.historyTap',
+                          'Navigating to CustomerEventHistoryScreen',
+                        );
                         Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -318,15 +350,36 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
                         );
                       },
                       child: Container(
-                        padding: EdgeInsets.all(screenWidth * 0.025),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2A2A2A),
-                          borderRadius: BorderRadius.circular(10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
                         ),
-                        child: Icon(
-                          Icons.history,
-                          color: Colors.white,
-                          size: screenWidth * 0.055,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E1E26),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.white.withOpacity(0.08),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.history_rounded,
+                              color: Colors.white,
+                              size: 16,
+                            ),
+                            SizedBox(width: 5),
+                            Text(
+                              'History',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              textScaler: TextScaler.linear(1.0),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -334,7 +387,25 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
                 ),
               ),
 
-              SizedBox(height: screenHeight * 0.01),
+              // Gradient Divider Line
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: screenWidth * 0.04,
+                  vertical: screenHeight * 0.008,
+                ),
+                child: Container(
+                  height: 1.0,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        Colors.white.withOpacity(0.12),
+                        Colors.white.withOpacity(0.04),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
 
               // Content
               Expanded(
@@ -342,26 +413,44 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
               ),
             ],
           ),
+
+          // Floating Action Button
           Positioned(
-            right: 16,
-            bottom: 16,
-            child: GradientButton(
-              borderRadius: 999,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              onPressed: () => _onCreateEventPressed(screenWidth, screenHeight),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.add, color: Colors.white, size: 20),
-                  SizedBox(width: 8),
-                  Text(
-                    'New Event',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
+            right: 18,
+            bottom: 20,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFFFE931E).withOpacity(0.3),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
                   ),
                 ],
+              ),
+              child: GradientButton(
+                borderRadius: 999,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 13,
+                ),
+                onPressed: () => _onCreateEventPressed(screenWidth, screenHeight),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add_rounded, color: Colors.white, size: 21),
+                    SizedBox(width: 7),
+                    Text(
+                      'New Event',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -374,14 +463,41 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
     double screenWidth,
     double screenHeight,
   ) async {
+    HttpLogger.logEvent(
+      'EventsScreen._onCreateEventPressed',
+      'Checking subscription plan before creating new event',
+    );
     await ref.read(subscriptionProvider.notifier).refreshSubscriptionPlan();
     final subscriptionState = ref.read(subscriptionProvider);
     final hasActivePlan = subscriptionState.hasActivePlan;
 
+    HttpLogger.logEvent(
+      'EventsScreen._onCreateEventPressed',
+      'Subscription plan status: hasActivePlan=$hasActivePlan',
+    );
+
     if (!mounted) return;
 
-    if (hasActivePlan) {
-      ref.read(preSelectedTalentIdProvider.notifier).state = null;
+    final businessType =
+        (HiveStorageService.getBusinessType() ?? '').toLowerCase().trim();
+    final isTalent = businessType == 'talent';
+    final isPr = businessType == 'pr';
+
+    if (hasActivePlan || isTalent || isPr) {
+      HttpLogger.logEvent(
+        'EventsScreen._onCreateEventPressed',
+        isTalent
+            ? 'Talent account confirmed, navigating to CreateEventStep1Screen'
+            : (isPr
+                ? 'PR account confirmed, navigating to CreateEventStep1Screen'
+                : 'Active plan confirmed, navigating to CreateEventStep1Screen'),
+      );
+      if (isTalent) {
+        final talentId = HiveStorageService.getProductId();
+        ref.read(preSelectedTalentIdProvider.notifier).state = talentId;
+      } else {
+        ref.read(preSelectedTalentIdProvider.notifier).state = null;
+      }
       ref.read(preSelectedTalentCategoryProvider.notifier).state = null;
       Navigator.push(
         context,
@@ -392,6 +508,10 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
       return;
     }
 
+    HttpLogger.logEvent(
+      'EventsScreen._onCreateEventPressed',
+      'No active plan found, showing subscription prompt',
+    );
     AppMessenger.clear(context);
     AppMessenger.show(
       context,
@@ -424,6 +544,10 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
             SizedBox(height: screenHeight * 0.02),
             GradientButton(
               onPressed: () {
+                HttpLogger.logEvent(
+                  'EventsScreen.retry',
+                  'Retry button pressed on My Events screen',
+                );
                 ref.read(eventsProvider.notifier).refresh();
               },
               borderRadius: 22,
@@ -464,8 +588,21 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
               height: 44,
               child: GradientButton(
                 onPressed: () {
-                  if (hasActivePlan) {
-                    ref.read(preSelectedTalentIdProvider.notifier).state = null;
+                  final businessType =
+                      (HiveStorageService.getBusinessType() ?? '')
+                          .toLowerCase()
+                          .trim();
+                  final isTalent = businessType == 'talent';
+                  final isPr = businessType == 'pr';
+                  if (hasActivePlan || isTalent || isPr) {
+                    if (isTalent) {
+                      final talentId = HiveStorageService.getProductId();
+                      ref.read(preSelectedTalentIdProvider.notifier).state =
+                          talentId;
+                    } else {
+                      ref.read(preSelectedTalentIdProvider.notifier).state =
+                          null;
+                    }
                     ref.read(preSelectedTalentCategoryProvider.notifier).state =
                         null;
                     Navigator.push(
@@ -506,23 +643,43 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
       );
     }
 
-    return RefreshIndicator(
-      onRefresh: () => ref.read(eventsProvider.notifier).refresh(),
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: ListView.builder(
-          padding: const EdgeInsets.only(bottom: 88),
-          itemCount: eventsState.events.length,
-          itemBuilder: (context, index) {
-            final event = eventsState.events[index];
-            final eventData = event['event_data'];
-            final talents = (event['talents'] as List)
-                .whereType<Map<String, dynamic>>()
-                .toList();
-            return _buildEventCard(
-                eventData, talents, screenWidth, screenHeight);
+    final isTablet = screenWidth > 600;
+    const contentMaxWidth = 720.0;
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: isTablet ? contentMaxWidth : double.infinity,
+        ),
+        child: RefreshIndicator(
+          onRefresh: () async {
+            HttpLogger.logEvent(
+              'EventsScreen.onRefresh',
+              'Pull-to-refresh triggered on My Events screen',
+            );
+            await ref.read(eventsProvider.notifier).refresh();
           },
+          color: Colors.white,
+          child: ListView.builder(
+            padding: EdgeInsets.fromLTRB(
+              screenWidth * 0.04,
+              screenWidth * 0.015,
+              screenWidth * 0.04,
+              88,
+            ),
+            itemCount: eventsState.events.length,
+            itemBuilder: (context, index) {
+              final event = eventsState.events[index];
+              final eventData = event['event_data'];
+              final talents = (event['talents'] as List)
+                  .whereType<Map<String, dynamic>>()
+                  .toList();
+              return _buildEventCard(
+                  eventData, talents, screenWidth, screenHeight,
+                  isTablet: isTablet);
+            },
+          ),
         ),
       ),
     );
@@ -532,9 +689,10 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
       Map<String, dynamic> eventData,
       List<Map<String, dynamic>> talents,
       double screenWidth,
-      double screenHeight) {
+      double screenHeight,
+      {bool isTablet = false}) {
     final eventName = eventData['user_event_name'] ?? 'Event';
-    final eventDate = eventData['event_date'] ?? '';
+    final eventDate = (eventData['event_date'] ?? '').toString().trim();
     final eventLocation = _getEventLocation(eventData);
 
     // Format date
@@ -554,7 +712,10 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
         (eventData['forms'] as List).isNotEmpty) {
       final forms = eventData['forms'][0];
       if (forms is Map && forms.containsKey('event_time')) {
-        eventTime = ' | ${forms['event_time']}';
+        final timeStr = (forms['event_time'] ?? '').toString().trim();
+        if (timeStr.isNotEmpty) {
+          eventTime = timeStr;
+        }
       }
     }
 
@@ -568,7 +729,34 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
         } else if (idDynamic is String) {
           eventId = int.tryParse(idDynamic);
         }
-        if (eventId == null) return;
+
+        debugPrint('═══════════════════════════════════════════════════════════════');
+        debugPrint('🎫 [CUSTOMER MY EVENTS CARD TAPPED]');
+        debugPrint('📍 EVENT ID: $eventId');
+        debugPrint('📍 EVENT NAME: $eventName');
+        debugPrint('📍 EVENT DATE: $eventDate');
+        debugPrint('📦 CARD EVENT DATA: ${jsonEncode(eventData)}');
+        debugPrint('👥 TALENTS COUNT: ${talents.length}');
+        debugPrint('═══════════════════════════════════════════════════════════════');
+
+        HttpLogger.logEvent(
+          'EventsScreen._buildEventCard.onTap',
+          'Navigating to EventDetailScreen for event',
+          {
+            'event_id': eventId,
+            'raw_event_id': idDynamic,
+            'event_name': eventName,
+            'talents_count': talents.length,
+          },
+        );
+
+        if (eventId == null) {
+          HttpLogger.logEvent(
+            'EventsScreen._buildEventCard.onTap',
+            'Warning: eventId is null, cannot navigate to detail screen',
+          );
+          return;
+        }
 
         Navigator.push(
           context,
@@ -580,109 +768,175 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
         );
       },
       child: Container(
-        margin: EdgeInsets.only(bottom: screenHeight * 0.015),
-        padding: EdgeInsets.all(screenWidth * 0.04),
+        margin: EdgeInsets.only(
+          bottom: isTablet ? 14.0 : screenHeight * 0.014,
+        ),
+        padding: EdgeInsets.all(isTablet ? 18.0 : screenWidth * 0.04),
         decoration: BoxDecoration(
-          color: const Color(0xFF2A2A2A),
-          borderRadius: BorderRadius.circular(15),
+          gradient: const LinearGradient(
+            colors: [Color(0xFF22222B), Color(0xFF16161D)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: Colors.white.withOpacity(0.08),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.35),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Talent Profile Images
-            SizedBox(
-              width: screenWidth * 0.3,
-              height: screenWidth * 0.12,
-              child: Stack(
-                children: [
-                  for (int i = 0; i < talents.length && i < 5; i++)
-                    Positioned(
-                      left: i * screenWidth * 0.055,
-                      child: ProfileImageWidget(
-                        imageUrl: talents[i]['profile_image'] as String?,
-                        size: screenWidth * 0.12,
-                        borderColor: Colors.black,
-                        borderWidth: 2,
-                      ),
-                    ),
-                  if (talents.length > 5)
-                    Positioned(
-                      left: 5 * screenWidth * 0.055,
-                      child: Container(
-                        width: screenWidth * 0.12,
-                        height: screenWidth * 0.12,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.black,
-                            width: 2,
-                          ),
-                          gradient: AppColors.rainbowGradient,
-                        ),
-                        child: Center(
-                          child: Text(
-                            '+${talents.length - 5}',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: screenWidth * 0.03,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            textScaler: const TextScaler.linear(1.0),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-
-            SizedBox(height: screenHeight * 0.02),
-
-            // Event Name
+            // Top Row: EVENT badge and arrow
             Row(
               children: [
-                Text(
-                  eventName,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: screenWidth * 0.05,
-                    fontWeight: FontWeight.bold,
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                  decoration: BoxDecoration(
+                    gradient: AppColors.rainbowGradient,
+                    borderRadius: BorderRadius.circular(6),
                   ),
-                  textScaler: const TextScaler.linear(1.0),
+                  child: const Text(
+                    'EVENT',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                    ),
+                    textScaler: TextScaler.linear(1.0),
+                  ),
                 ),
                 const Spacer(),
-                Icon(
-                  Icons.chevron_right,
-                  color: Colors.white,
-                  size: screenWidth * 0.07,
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.06),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Center(
+                    child: Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      color: Colors.white70,
+                      size: 13,
+                    ),
+                  ),
                 ),
               ],
             ),
+            const SizedBox(height: 10),
 
-            SizedBox(height: screenHeight * 0.01),
-
-            // Event Date and Time
+            // Event Title
             Text(
-              '$formattedDate$eventTime',
+              eventName,
               style: TextStyle(
-                color: Colors.grey[400],
-                fontSize: screenWidth * 0.035,
+                color: Colors.white,
+                fontSize: isTablet ? 18.0 : screenWidth * 0.048,
+                fontWeight: FontWeight.bold,
+                letterSpacing: -0.2,
               ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               textScaler: const TextScaler.linear(1.0),
             ),
+            const SizedBox(height: 12),
 
-            SizedBox(height: screenHeight * 0.005),
-
-            // Event Location
-            Text(
-              eventLocation,
-              style: TextStyle(
-                color: Colors.grey[400],
-                fontSize: screenWidth * 0.035,
+            // Inset Details Card: Date/Time and Location
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.04),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: Colors.white.withOpacity(0.05),
+                  width: 1,
+                ),
               ),
-              textScaler: const TextScaler.linear(1.0),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.calendar_today_rounded,
+                        size: 14,
+                        color: Color(0xFFFE931E),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        formattedDate,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        textScaler: const TextScaler.linear(1.0),
+                      ),
+                      if (eventTime.isNotEmpty) ...[
+                        Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 8),
+                          width: 3,
+                          height: 3,
+                          decoration: const BoxDecoration(
+                            color: Colors.white38,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const Icon(
+                          Icons.access_time_rounded,
+                          size: 14,
+                          color: Color(0xFFFE931E),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            eventTime,
+                            style: TextStyle(
+                              color: Colors.grey[300],
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textScaler: const TextScaler.linear(1.0),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.location_on_rounded,
+                        size: 14,
+                        color: Color(0xFFFE931E),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          eventLocation,
+                          style: TextStyle(
+                            color: Colors.grey[300],
+                            fontSize: 12,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textScaler: const TextScaler.linear(1.0),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -718,93 +972,144 @@ class _EventsScreenState extends ConsumerState<EventsScreen>
   }
 
   Widget _buildCreateEventTab(double screenWidth, double screenHeight) {
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Start by creating\nyour event and bring\npeople together.',
-            style: TextStyle(
-              fontSize: screenWidth * 0.085,
-              fontWeight: FontWeight.bold,
-              height: 1.2,
-              color: Colors.white,
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.06),
+        child: Container(
+          padding: EdgeInsets.all(screenWidth * 0.06),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF22222B), Color(0xFF16161D)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
-            textScaleFactor: 1.0,
-          ),
-
-          SizedBox(height: screenHeight * 0.02),
-
-          // Subtitle
-          Text(
-            'Plan, manage, and track everything in one place',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: screenWidth * 0.035,
-              height: 1.5,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: Colors.white.withOpacity(0.08),
+              width: 1.2,
             ),
-            textScaleFactor: 1.0,
-          ),
-
-          SizedBox(height: screenHeight * 0.03),
-
-          // Create Event Button
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: GradientButton(
-              onPressed: () async {
-                print(
-                    'objectobjectobjectobjectobject'); // Check if user has an active subscription plan
-                await ref
-                    .read(subscriptionProvider.notifier)
-                    .refreshSubscriptionPlan();
-                final subscriptionState = ref.read(subscriptionProvider);
-                final hasActivePlan = subscriptionState.hasActivePlan;
-
-                if (hasActivePlan) {
-                  ref.read(preSelectedTalentIdProvider.notifier).state = null;
-                  ref.read(preSelectedTalentCategoryProvider.notifier).state =
-                      null;
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const CreateEventStep1Screen(),
-                    ),
-                  );
-                } else {
-                  _showSubscriptionDialog(context, screenWidth, screenHeight);
-                }
-              },
-              borderRadius: 22,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.auto_awesome,
-                    color: Colors.white,
-                    size: 16,
-                  ),
-                  SizedBox(width: screenWidth * 0.02),
-                  const Text(
-                    'Create an event',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    textScaler: TextScaler.linear(1.0),
-                  ),
-                ],
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.4),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
               ),
-            ),
+            ],
           ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 70,
+                height: 70,
+                padding: const EdgeInsets.all(2),
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: AppColors.rainbowGradient,
+                ),
+                child: Container(
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF17171D),
+                  ),
+                  child: Center(
+                    child: GradientColorize(
+                      child: const Icon(
+                        Icons.auto_awesome,
+                        color: Colors.white,
+                        size: 32,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(height: screenHeight * 0.025),
+              Text(
+                'Create Your First Event',
+                style: TextStyle(
+                  fontSize: screenWidth * 0.058,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  letterSpacing: -0.3,
+                ),
+                textAlign: TextAlign.center,
+                textScaler: const TextScaler.linear(1.0),
+              ),
+              SizedBox(height: screenHeight * 0.012),
+              Text(
+                'Plan, book top talents, and manage your events seamlessly in one place.',
+                style: TextStyle(
+                  color: Colors.grey[400],
+                  fontSize: screenWidth * 0.035,
+                  height: 1.4,
+                ),
+                textAlign: TextAlign.center,
+                textScaler: const TextScaler.linear(1.0),
+              ),
+              SizedBox(height: screenHeight * 0.03),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: GradientButton(
+                  onPressed: () async {
+                    await ref
+                        .read(subscriptionProvider.notifier)
+                        .refreshSubscriptionPlan();
+                    if (!mounted) return;
+                    final subscriptionState = ref.read(subscriptionProvider);
+                    final hasActivePlan = subscriptionState.hasActivePlan;
 
-          SizedBox(height: screenHeight * 0.1),
-        ],
+                    final businessType =
+                        (HiveStorageService.getBusinessType() ?? '')
+                            .toLowerCase()
+                            .trim();
+                    final isTalent = businessType == 'talent';
+                    final isPr = businessType == 'pr';
+
+                    if (hasActivePlan || isTalent || isPr) {
+                      if (isTalent) {
+                        final talentId = HiveStorageService.getProductId();
+                        ref.read(preSelectedTalentIdProvider.notifier).state =
+                            talentId;
+                      } else {
+                        ref.read(preSelectedTalentIdProvider.notifier).state =
+                            null;
+                      }
+                      ref.read(preSelectedTalentCategoryProvider.notifier).state =
+                          null;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const CreateEventStep1Screen(),
+                        ),
+                      );
+                    } else {
+                      _showSubscriptionDialog(
+                          context, screenWidth, screenHeight);
+                    }
+                  },
+                  borderRadius: 24,
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.add_rounded, color: Colors.white, size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        'Create an event',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        textScaler: TextScaler.linear(1.0),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

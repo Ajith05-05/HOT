@@ -33,6 +33,53 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
   int _previousTabIndex = 0;
   int _interestedSubTabIndex = 0; // 0 = Interested, 1 = Declined
   int idFromTalent = 0;
+  final Set<int> _movingOrderIds = {};
+
+  List<Map<String, dynamic>> _extractPrDetails(Map<String, dynamic> order) {
+    final value = order['pr_details'];
+    if (value is List) {
+      return value.whereType<Map>().map(Map<String, dynamic>.from).toList();
+    }
+    if (value is Map) {
+      return [Map<String, dynamic>.from(value)];
+    }
+    return const [];
+  }
+
+  bool _isAssignedToPr(Map<String, dynamic> order, int currentPrId) {
+    final dynamic prIdRaw = order['publicrelation_id'];
+    final int? prId =
+        prIdRaw is int ? prIdRaw : int.tryParse(prIdRaw?.toString() ?? '');
+    if (prId != null && prId == currentPrId) {
+      return true;
+    }
+
+    final prDetails = _extractPrDetails(order);
+    return prDetails.any((entry) {
+      final entryId = int.tryParse(entry['id']?.toString() ?? '');
+      if (entryId != currentPrId) return false;
+      final status = (entry['status'] ?? '').toString().toLowerCase().trim();
+      return status != 'denied' && status != 'rejected';
+    });
+  }
+
+  void _removeOrderLocally(int orderId) {
+    bool isSameOrder(dynamic item) {
+      if (item is! Map) return false;
+      final raw = item['id'];
+      final id = raw is int ? raw : int.tryParse(raw?.toString() ?? '');
+      return id == orderId;
+    }
+
+    setState(() {
+      _requestedOrders.removeWhere(isSameOrder);
+      _interestedOrders.removeWhere(isSameOrder);
+      _declinedOrders.removeWhere(isSameOrder);
+      _confirmedOrders.removeWhere(isSameOrder);
+      _paymentRequestedConfirmedOrders.removeWhere(isSameOrder);
+      pastOrders.removeWhere(isSameOrder);
+    });
+  }
   
   @override
   void initState() {
@@ -305,12 +352,11 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
         final int? currentPrId = HiveStorageService.getPRId();
         final List<dynamic> orders = rawOrders.where((order) {
           if (currentPrId == null) return true;
-          final dynamic prIdRaw = order['publicrelation_id'];
-          if (prIdRaw == null) return true;
-          final int? prId =
-              prIdRaw is int ? prIdRaw : int.tryParse(prIdRaw.toString());
-          // Keep only orders that are NOT already assigned to this PR.
-          return prId == null || prId != currentPrId;
+          if (order is! Map) return true;
+          final orderMap = Map<String, dynamic>.from(order);
+          // Keep only orders that are NOT already assigned to this PR
+          // (checking both publicrelation_id and pr_details).
+          return !_isAssignedToPr(orderMap, currentPrId);
         }).toList();
         setState(() {
           _requestedOrders = orders
@@ -733,9 +779,18 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
     final int? assignedPrId =
         prIdRaw is int ? prIdRaw : int.tryParse(prIdRaw?.toString() ?? '');
     final int? currentPrId = HiveStorageService.getPRId();
-    // Allow "Move to My Work" only when this PR is not already assigned
-    final bool canMoveToMyWork =
-        currentPrId != null && (assignedPrId == null || assignedPrId == 0);
+    final prDetailsList = _extractPrDetails(order);
+    final bool hasActivePrInDetails = prDetailsList.any((entry) {
+      final status = (entry['status'] ?? '').toString().toLowerCase().trim();
+      return status == 'requested' ||
+          status == 'pending' ||
+          status == 'accept' ||
+          status == 'accepted';
+    });
+    // Allow "Move to My Work" only when no PR is already actively assigned
+    final bool canMoveToMyWork = currentPrId != null &&
+        (assignedPrId == null || assignedPrId == 0) &&
+        !hasActivePrInDetails;
 
     return GestureDetector(
       onTap: () {
@@ -802,8 +857,21 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
                     children: [
                       Container(
                         decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(10.r),
-                            color: completed ? Colors.green : color),
+                          borderRadius: BorderRadius.circular(10.r),
+                          gradient:
+                              completed ? null : AppColors.rainbowGradient,
+                          color: completed ? Colors.green : null,
+                          boxShadow: completed
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: AppColors.rainbowAccent
+                                        .withValues(alpha: 0.3),
+                                    blurRadius: 6,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                        ),
                         child: Padding(
                           padding: EdgeInsets.fromLTRB(8.w, 6.h, 8.w, 6.h),
                           child: Text(
@@ -811,6 +879,8 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
                             style: TextStyle(
                               color: Colors.white,
                               fontSize: screenWidth * 0.03,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
                             ),
                             textScaler: const TextScaler.linear(1.0),
                           ),
@@ -991,112 +1061,140 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
 
                   if (!isRequested && canMoveToMyWork) ...[
                     SizedBox(height: screenHeight * 0.01),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: () async {
-                          final dynamic idDynamic = order['id'];
-                          int? orderId;
-                          if (idDynamic is int) {
-                            orderId = idDynamic;
-                          } else if (idDynamic is String) {
-                            orderId = int.tryParse(idDynamic);
-                          }
-                          if (orderId == null || currentPrId == null) return;
+                    Builder(
+                      builder: (_) {
+                        final dynamic idDynamic = order['id'];
+                        final int? orderId = idDynamic is int
+                            ? idDynamic
+                            : int.tryParse(idDynamic?.toString() ?? '');
+                        final bool isMoving =
+                            orderId != null && _movingOrderIds.contains(orderId);
 
-                          try {
-                            // 1) Assign this PR to the order (same as talent Find New PR)
-                            final prResponse =
-                                await OrderServices.updatePROrder(
-                              orderId,
-                              currentPrId,
-                            );
-                            if (!mounted) return;
+                        return SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                            onPressed: isMoving
+                                ? null
+                                : () async {
+                                    if (orderId == null) {
+                                      return;
+                                    }
+                                    setState(
+                                        () => _movingOrderIds.add(orderId));
 
-                            if (prResponse.statusCode != 200 &&
-                                prResponse.statusCode != 201) {
-                              AppMessenger.showSnackBar(context, 
-                                const SnackBar(
-                                  content: Text('Failed to move to My Work.'),
-                                  backgroundColor: Colors.red,
-                                ),
-                              );
-                              return;
-                            }
+                                    try {
+                                      // 1) Assign this PR to the order in pr_details
+                                      final prResponse = await OrderServices
+                                          .updatePROrderStatus(
+                                        orderId,
+                                        currentPrId,
+                                        'accept',
+                                        existingPrDetails: prDetailsList,
+                                      );
+                                      if (!mounted) return;
 
-                            // 2) Mark order Interested (same accept flow as
-                            // work_request_detail_screen / talent accept)
-                            final currentStatus =
-                                order['status'] ?? 'Requested';
-                            final currentSystemLabel =
-                                order['system_label'] ?? 'Requested';
-                            final statusResponse =
-                                await OrderServices.updateOrderStatus(
-                              orderId,
-                              currentStatus,
-                              currentSystemLabel,
-                              'Interested',
-                              'Interested',
-                              2,
-                            );
+                                      if (prResponse.statusCode != 200 &&
+                                          prResponse.statusCode != 201) {
+                                        setState(() =>
+                                            _movingOrderIds.remove(orderId));
+                                        AppMessenger.showSnackBar(
+                                          context,
+                                          const SnackBar(
+                                            content: Text(
+                                                'Failed to move to My Work.'),
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        );
+                                        return;
+                                      }
 
-                            if (!mounted) return;
+                                      // 2) Only mark Interested if not already Confirmed / Payment Requested
+                                      final currentStatus =
+                                          (order['status'] ?? 'Requested')
+                                              .toString();
+                                      final currentStatusLower =
+                                          currentStatus.toLowerCase().trim();
+                                      final currentSystemLabel =
+                                          (order['system_label'] ?? 'Requested')
+                                              .toString();
 
-                            final statusParsed =
-                                jsonDecode(statusResponse.body);
-                            if (statusParsed['success'] == 1) {
-                              AppMessenger.showSnackBar(context, 
-                                const SnackBar(
-                                  content: Text(
-                                    'Moved to My Work successfully.',
-                                  ),
-                                  backgroundColor: Colors.green,
-                                ),
-                              );
-                              _fetchTalentOrders();
-                            } else {
-                              AppMessenger.showSnackBar(context, 
-                                const SnackBar(
-                                  content: Text(
-                                    'PR assigned, but status update failed.',
-                                  ),
-                                  backgroundColor: Colors.orange,
-                                ),
-                              );
-                              _fetchTalentOrders();
-                            }
-                          } catch (e) {
-                            print('Error moving to My Work: $e');
-                            if (!mounted) return;
-                            AppMessenger.showSnackBar(context, 
-                              const SnackBar(
-                                content: Text(
-                                  'Could not assign work to you. Please try again.',
-                                ),
-                                backgroundColor: Colors.red,
+                                      bool statusOk = true;
+                                      if (currentStatusLower != 'confirmed' &&
+                                          currentStatusLower !=
+                                              'payment requested' &&
+                                          currentStatusLower != 'interested') {
+                                        final statusResponse =
+                                            await OrderServices
+                                                .updateOrderStatus(
+                                          orderId,
+                                          currentStatus,
+                                          currentSystemLabel,
+                                          'Interested',
+                                          'Interested',
+                                          2,
+                                        );
+                                        if (!mounted) return;
+                                        final statusParsed =
+                                            jsonDecode(statusResponse.body);
+                                        statusOk =
+                                            statusParsed['success'] == 1;
+                                      }
+
+                                      // Immediately remove from Past Orders / local lists
+                                      _movingOrderIds.remove(orderId);
+                                      _removeOrderLocally(orderId);
+
+                                      AppMessenger.showSnackBar(
+                                        context,
+                                        SnackBar(
+                                          content: Text(
+                                            statusOk
+                                                ? 'Moved to My Work successfully.'
+                                                : 'Moved to My Work, but status update failed.',
+                                          ),
+                                          backgroundColor: statusOk
+                                              ? Colors.green
+                                              : Colors.orange,
+                                        ),
+                                      );
+                                      _fetchTalentOrders();
+                                    } catch (e) {
+                                      print('Error moving to My Work: $e');
+                                      if (!mounted) return;
+                                      setState(() =>
+                                          _movingOrderIds.remove(orderId));
+                                      AppMessenger.showSnackBar(
+                                        context,
+                                        const SnackBar(
+                                          content: Text(
+                                            'Could not assign work to you. Please try again.',
+                                          ),
+                                          backgroundColor: Colors.red,
+                                        ),
+                                      );
+                                    }
+                                  },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.rainbowAccent,
+                              foregroundColor: Colors.white,
+                              padding: EdgeInsets.symmetric(
+                                vertical: screenHeight * 0.012,
                               ),
-                            );
-                          }
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.rainbowAccent,
-                          foregroundColor: Colors.white,
-                          padding: EdgeInsets.symmetric(
-                            vertical: screenHeight * 0.012,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10.r),
+                              ),
+                            ),
+                            child: Text(
+                              isMoving ? 'Moving...' : 'Move to My Work',
+                              style: TextStyle(
+                                fontSize: screenWidth * 0.035,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              textScaler: const TextScaler.linear(1.0),
+                            ),
                           ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10.r),
-                          ),
-                        ),
-                        child: Text(
-                          'Move to My Work',
-                          style: TextStyle(
-                            fontSize: screenWidth * 0.035,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          textScaler: const TextScaler.linear(1.0),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ],
 

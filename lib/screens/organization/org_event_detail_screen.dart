@@ -8,6 +8,7 @@ import 'package:house_of_talent/providers/org_event_provider.dart';
 import 'package:house_of_talent/providers/public_org_events_provider.dart';
 import 'package:house_of_talent/screens/organization/widgets/seat_structure_editor.dart';
 import 'package:house_of_talent/screens/talent/talent_detail_screen.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/services/ticket_service.dart';
 import 'package:house_of_talent/utils/org_event_responsive.dart';
 import 'package:house_of_talent/utils/org_event_seat_utils.dart';
@@ -59,6 +60,14 @@ class _OrgEventDetailScreenState extends ConsumerState<OrgEventDetailScreen> {
   }
 
   Future<void> _loadEvent() async {
+    HttpLogger.logEvent(
+      'OrgEventDetailScreen._loadEvent',
+      'Loading event analysis and details',
+      {
+        'eventId': widget.eventId,
+        'isPublicBrowse': widget.isPublicBrowse,
+      },
+    );
     if (widget.isPublicBrowse) {
       await ref
           .read(publicOrgEventsProvider.notifier)
@@ -68,10 +77,31 @@ class _OrgEventDetailScreenState extends ConsumerState<OrgEventDetailScreen> {
     }
     if (!mounted) return;
     final event = _currentEvent();
-    if (event != null && orgEventUsesSeatMap(event)) {
-      _selectedEventDate ??= defaultBookingEventDate(event);
-      await _refreshTicketsFromApi(event);
+    if (event != null) {
+      HttpLogger.logEvent(
+        'OrgEventDetailScreen._loadEvent',
+        'Event analysis loaded',
+        {
+          'eventId': event.id,
+          'title': event.displayTitle,
+          'eventType': event.eventBasics?.eventType,
+          'usesSeatMap': orgEventUsesSeatMap(event),
+          'isMultiDay': event.isMultiDayEvent,
+          'dates': event.venueDetails?.eventDates,
+          'talentsCount': event.talentDetails?.length ?? 0,
+          'ticketTiersCount': event.ticketCategories?.length ?? 0,
+        },
+      );
+      if (orgEventUsesSeatMap(event)) {
+        _selectedEventDate ??= defaultBookingEventDate(event);
+        await _refreshTicketsFromApi(event);
+      }
     } else if (mounted) {
+      HttpLogger.logEvent(
+        'OrgEventDetailScreen._loadEvent',
+        'Event analysis load returned null (not found or error)',
+        {'eventId': widget.eventId},
+      );
       setState(() {
         _apiTickets = const <Ticket>[];
         _ticketsLoaded = false;
@@ -83,6 +113,14 @@ class _OrgEventDetailScreenState extends ConsumerState<OrgEventDetailScreen> {
   Future<void> _refreshTicketsFromApi(OrgEventModel event) async {
     if (!mounted) return;
     setState(() => _ticketsLoading = true);
+    HttpLogger.logEvent(
+      'OrgEventDetailScreen._refreshTicketsFromApi',
+      'Fetching tickets and seat analytics for event',
+      {
+        'eventId': event.id,
+        'eventDate': _selectedEventDate,
+      },
+    );
     final tickets = await TicketService.fetchTickets(
       find: TicketService.buildEventTicketsFind(
         eventId: event.id,
@@ -90,6 +128,32 @@ class _OrgEventDetailScreenState extends ConsumerState<OrgEventDetailScreen> {
       ),
     );
     if (!mounted) return;
+
+    final seatConfig = orgEventUsesSeatMap(event)
+        ? seatConfigFromOrgEvent(
+            event,
+            bookingEventDate: _selectedEventDate,
+            liveTicketsOverride: tickets,
+          )
+        : null;
+    final booked = seatConfig != null ? bookedSeatsOnConfig(seatConfig) : bookedSeatCount(event);
+    final held = seatConfig != null ? heldSeatsOnConfig(seatConfig) : 0;
+    final available = seatConfig != null ? availableSeatsOnConfig(seatConfig) : availableSeatCount(event);
+
+    HttpLogger.logEvent(
+      'OrgEventDetailScreen._refreshTicketsFromApi',
+      'Event seat and ticket analysis computed',
+      {
+        'eventId': event.id,
+        'eventDate': _selectedEventDate,
+        'ticketsFetched': tickets.length,
+        'bookedSeats': booked,
+        'heldSeats': held,
+        'availableSeats': available,
+        'totalCapacity': (booked + held + available),
+      },
+    );
+
     setState(() {
       _apiTickets = tickets;
       _ticketsLoaded = true;
@@ -99,6 +163,15 @@ class _OrgEventDetailScreenState extends ConsumerState<OrgEventDetailScreen> {
 
   Future<void> _onShowDateSelected(OrgEventModel event, String date) async {
     if (_selectedEventDate == date) return;
+    HttpLogger.logEvent(
+      'OrgEventDetailScreen._onShowDateSelected',
+      'Switching analysis show date',
+      {
+        'eventId': event.id,
+        'previousDate': _selectedEventDate,
+        'selectedDate': date,
+      },
+    );
     setState(() {
       _selectedEventDate = date;
       _ticketsLoaded = false;
@@ -398,15 +471,21 @@ class _OrgEventDetailScreenState extends ConsumerState<OrgEventDetailScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: AppColors.notice.withValues(alpha: 0.18),
+        color: const Color(0xFF1F1F28),
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0xFFFE931E).withValues(alpha: 0.45),
+          width: 1,
+        ),
       ),
-      child: Text(
-        '$count $noun',
-        style: const TextStyle(
-          color: AppColors.notice,
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
+      child: GradientColorize(
+        child: Text(
+          '$count $noun',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
     );
@@ -435,96 +514,113 @@ class _HeroSummaryCard extends StatelessWidget {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(1.5),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
+        borderRadius: BorderRadius.circular(20),
+        gradient: LinearGradient(
+          colors: AppColors.rainbowGradient.colors
+              .map((c) => c.withValues(alpha: 0.55))
+              .toList(),
+          stops: AppColors.rainbowGradient.stops,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
+            color: Colors.black.withValues(alpha: 0.45),
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (eventType.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    AppColors.notice.withValues(alpha: 0.35),
-                    AppColors.notice.withValues(alpha: 0.08),
-                  ],
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: const Color(0xFF17171E),
+          borderRadius: BorderRadius.circular(18.5),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (eventType.isNotEmpty)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: AppColors.rainbowGradient.colors
+                        .map((c) => c.withValues(alpha: 0.2))
+                        .toList(),
+                    stops: AppColors.rainbowGradient.stops,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFFFE931E).withValues(alpha: 0.5),
+                  ),
                 ),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: AppColors.notice.withValues(alpha: 0.45),
-                ),
-              ),
-              child: Text(
-                eventType.toUpperCase(),
-                style: const TextStyle(
-                  color: AppColors.notice,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.8,
-                ),
-              ),
-            ),
-          if (showTitle) ...[
-            if (eventType.isNotEmpty) const SizedBox(height: 12),
-            Text(
-              event.displayTitle,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w800,
-                fontSize: 22,
-                height: 1.2,
-              ),
-            ),
-          ],
-          if (orgName.isNotEmpty) ...[
-            SizedBox(height: showTitle ? 8 : 10),
-            Row(
-              children: [
-                Icon(
-                  Icons.business_outlined,
-                  size: 14,
-                  color: Colors.white.withValues(alpha: 0.45),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
+                child: GradientColorize(
                   child: Text(
-                    orgName,
+                    eventType.toUpperCase(),
                     style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
                     ),
                   ),
                 ),
-              ],
-            ),
-          ],
-          if (description.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              description,
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: _muted,
-                fontSize: 14,
-                height: 1.5,
               ),
-            ),
+            if (showTitle) ...[
+              if (eventType.isNotEmpty) const SizedBox(height: 12),
+              Text(
+                event.displayTitle,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 22,
+                  height: 1.2,
+                ),
+              ),
+            ],
+            if (orgName.isNotEmpty) ...[
+              SizedBox(height: showTitle ? 8 : 10),
+              Row(
+                children: [
+                  Icon(
+                    Icons.business_outlined,
+                    size: 14,
+                    color: Colors.white.withValues(alpha: 0.45),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      orgName,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (description.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                description,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: _muted,
+                  fontSize: 14,
+                  height: 1.5,
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -601,23 +697,49 @@ class _StatPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 108,
+      width: 112,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
       decoration: BoxDecoration(
-        color: _surfaceElevated,
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF22222B),
+            Color(0xFF17171D),
+          ],
+        ),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
+        border: Border.all(
+          color: const Color(0xFF2E2E3C),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: AppColors.notice, size: 20),
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF282834),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: GradientColorize(
+              child: Icon(icon, color: Colors.white, size: 18),
+            ),
+          ),
           const SizedBox(height: 10),
           Text(
             label,
             style: const TextStyle(
               color: _muted,
-              fontSize: 10,
+              fontSize: 10.5,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -654,34 +776,69 @@ class _GlassSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Container(
         width: double.infinity,
         decoration: BoxDecoration(
-          color: _surface,
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF1E1E26),
+              Color(0xFF141418),
+            ],
+          ),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: _border),
+          border: Border.all(
+            color: const Color(0xFF2C2C38),
+            width: 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.25),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 border: Border(
-                  bottom: BorderSide(color: _border.withValues(alpha: 0.8)),
+                  bottom: BorderSide(
+                    color: Color(0xFF2A2A36),
+                  ),
                 ),
               ),
               child: Row(
                 children: [
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 38,
+                    height: 38,
+                    padding: const EdgeInsets.all(1.5),
                     decoration: BoxDecoration(
-                      color: AppColors.notice.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
+                      gradient: LinearGradient(
+                        colors: AppColors.rainbowGradient.colors
+                            .map((c) => c.withValues(alpha: 0.8))
+                            .toList(),
+                        stops: AppColors.rainbowGradient.stops,
+                      ),
+                      borderRadius: BorderRadius.circular(11),
                     ),
-                    child: Icon(icon, color: AppColors.notice, size: 20),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF17171D),
+                        borderRadius: BorderRadius.circular(9.5),
+                      ),
+                      child: Center(
+                        child: GradientColorize(
+                          child: Icon(icon, color: Colors.white, size: 19),
+                        ),
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -779,10 +936,12 @@ class _SingleDaySchedule extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Icon(
-                Icons.arrow_forward_rounded,
-                color: AppColors.notice.withValues(alpha: 0.7),
-                size: 20,
+              child: GradientColorize(
+                child: const Icon(
+                  Icons.arrow_forward_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
               ),
             ),
             Expanded(
@@ -829,8 +988,13 @@ class _MultiDaySchedule extends StatelessWidget {
             ),
             child: Row(
               children: [
-                const Icon(Icons.repeat_rounded,
-                    color: AppColors.notice, size: 18),
+                GradientColorize(
+                  child: const Icon(
+                    Icons.repeat_rounded,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -1144,10 +1308,21 @@ class _TalentShowcaseCard extends StatelessWidget {
     final activity = (talent.activityDescription ?? '').trim();
     final imageUrl = _talentImageUrl(talent);
     final talentId = talent.id ?? talent.customerId;
+    final hasStatus = talent.hasAccepted || talent.hasDeclined;
+    final statusColor = talent.hasAccepted ? Colors.green : Colors.redAccent;
 
     return GestureDetector(
       onTap: talentId != null
           ? () {
+              HttpLogger.logEvent(
+                'OrgEventDetailScreen.talentLineup',
+                'Tapped lineup talent to view profile',
+                {
+                  'talentId': talentId,
+                  'name': name,
+                  'hasAccepted': talent.hasAccepted,
+                },
+              );
               Navigator.push(
                 context,
                 MaterialPageRoute(
@@ -1160,38 +1335,79 @@ class _TalentShowcaseCard extends StatelessWidget {
         width: 156,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: _surfaceElevated,
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF22222B),
+              Color(0xFF17171D),
+            ],
+          ),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _border),
+          border: Border.all(color: const Color(0xFF2E2E3A)),
         ),
         child: Column(
           children: [
-            CircleAvatar(
-              radius: 36,
-              backgroundColor: const Color(0xFF2A2A2A),
-              backgroundImage:
-                  imageUrl.isNotEmpty ? NetworkImage(imageUrl) : null,
-              child: imageUrl.isEmpty
-                  ? const Icon(Icons.person, color: Colors.white38, size: 32)
-                  : null,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.notice,
-                fontWeight: FontWeight.w700,
-                fontSize: 14,
+            Container(
+              padding: const EdgeInsets.all(2.5),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppColors.rainbowGradient,
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFFFE931E).withValues(alpha: 0.25),
+                    blurRadius: 8,
+                  ),
+                ],
+              ),
+              child: CircleAvatar(
+                radius: 34,
+                backgroundColor: const Color(0xFF1E1E24),
+                backgroundImage:
+                    imageUrl.isNotEmpty ? NetworkImage(imageUrl) : null,
+                child: imageUrl.isEmpty
+                    ? const Icon(Icons.person, color: Colors.white38, size: 30)
+                    : null,
               ),
             ),
+            const SizedBox(height: 10),
+            GradientColorize(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            if (hasStatus) ...[
+              const SizedBox(height: 4),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(100),
+                ),
+                child: Text(
+                  talent.hasAccepted ? 'ACCEPTED' : 'DECLINED',
+                  style: TextStyle(
+                    color: statusColor,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 6),
             Expanded(
               child: Text(
                 activity.isNotEmpty ? activity : 'No activity set',
-                maxLines: 3,
+                maxLines: hasStatus ? 2 : 3,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
@@ -1264,9 +1480,16 @@ class _TicketsContent extends StatelessWidget {
             padding: EdgeInsets.only(bottom: index < tiers.length - 1 ? 10 : 0),
             child: Container(
               decoration: BoxDecoration(
-                color: _surfaceElevated,
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF22222B),
+                    Color(0xFF17171D),
+                  ],
+                ),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: color.withValues(alpha: 0.35)),
+                border: Border.all(color: color.withValues(alpha: 0.45)),
               ),
               child: Row(
                 children: [
@@ -1274,7 +1497,11 @@ class _TicketsContent extends StatelessWidget {
                     width: 5,
                     height: 56,
                     decoration: BoxDecoration(
-                      color: color,
+                      gradient: LinearGradient(
+                        colors: [color, color.withValues(alpha: 0.5)],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
                       borderRadius: const BorderRadius.horizontal(
                         left: Radius.circular(14),
                       ),
@@ -1520,6 +1747,14 @@ void _openBannerGallery(
   int initialIndex,
 ) {
   if (urls.isEmpty) return;
+  HttpLogger.logEvent(
+    'OrgEventDetailScreen.bannerGallery',
+    'Opening event banner gallery',
+    {
+      'initialIndex': initialIndex,
+      'totalBanners': urls.length,
+    },
+  );
   showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.92),
@@ -1738,6 +1973,15 @@ class BannerGalleryDialogState extends State<BannerGalleryDialog> {
 
 Future<void> _openVenueOnMap(BuildContext context, VenueDetails? venue) async {
   final address = (venue?.venueAddress ?? '').trim();
+  HttpLogger.logEvent(
+    'OrgEventDetailScreen.venueMap',
+    'Opening venue location in maps',
+    {
+      'venueName': venue?.venueName,
+      'address': address,
+      'city': venue?.city,
+    },
+  );
   if (address.isEmpty) {
     AppMessenger.showSnackBar(context, 
       const SnackBar(

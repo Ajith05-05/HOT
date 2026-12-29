@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 
 /// Service for managing local storage using Hive
 class HiveStorageService {
@@ -52,6 +53,12 @@ class HiveStorageService {
   }
 
   static Future<void> saveProductId(int? productId) async {
+    HttpLogger.logEvent(
+      'HiveStorageService.saveProductId',
+      productId != null
+          ? 'Saving product_id: $productId'
+          : 'Deleting product_id (null value provided)',
+    );
     if (productId != null) {
       await box.put('product_id', productId);
     } else {
@@ -73,6 +80,29 @@ class HiveStorageService {
 
   static int? getPRId() {
     return box.get('pr_id');
+  }
+
+  /// Retrieves keys/timestamps of messages deleted on this user's side only.
+  static List<String> getDeletedMessageKeys(int orderId, int? userId) {
+    try {
+      final key = 'hidden_chat_msgs_${orderId}_${userId ?? 0}';
+      final list = box.get(key);
+      if (list is List) {
+        return list.map((e) => e.toString()).toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  /// Persists keys/timestamps of messages deleted on this user's side only.
+  static Future<void> addDeletedMessageKeys(
+      int orderId, int? userId, List<String> newKeys) async {
+    try {
+      final key = 'hidden_chat_msgs_${orderId}_${userId ?? 0}';
+      final existing = getDeletedMessageKeys(orderId, userId).toSet();
+      existing.addAll(newKeys.where((k) => k.isNotEmpty));
+      await box.put(key, existing.toList());
+    } catch (_) {}
   }
 
   static Future<void> saveUsername(String username) async {
@@ -202,6 +232,26 @@ class HiveStorageService {
 
   /// Save complete user data from login response
   static Future<void> saveUserData(Map<String, dynamic> userData) async {
+    final rawProductId = userData['product_id'];
+    final parsedProductId = rawProductId is int
+        ? rawProductId
+        : int.tryParse(rawProductId?.toString() ?? '');
+
+    HttpLogger.logEvent(
+      'HiveStorageService.saveUserData',
+      'Saving complete user data to Hive',
+      {
+        'user_id': userData['id'],
+        'login_id': userData['login_id'],
+        'customer_type': userData['customer_type'],
+        'business_type': userData['business_type'],
+        'raw_product_id': rawProductId,
+        'parsed_product_id': parsedProductId,
+        'publicrelation_id': userData['publicrelation_id'],
+        'status': userData['status'],
+      },
+    );
+
     // Required
     await saveUserId(userData['id'] ?? 0);
     await saveBusinessType(userData['business_type'] ?? 'customer');
@@ -213,10 +263,7 @@ class HiveStorageService {
     await saveCustomerType(userData['customer_type'] ?? '');
 
     // Optional numeric fields
-    final productId = userData['product_id'];
-    await saveProductId(productId is int
-        ? productId
-        : int.tryParse(productId?.toString() ?? ''));
+    await saveProductId(parsedProductId);
 
     final prId = userData['publicrelation_id'];
     await savePRId(prId is int ? prId : int.tryParse(prId?.toString() ?? ''));
@@ -237,6 +284,41 @@ class HiveStorageService {
     if (userData['about_me'] != null) {
       await saveAboutMe(userData['about_me']);
     }
+
+    if (userData['access_token'] != null &&
+        userData['access_token'].toString().isNotEmpty) {
+      await saveAccessToken(userData['access_token'].toString());
+    }
+
+    if (userData['refresh_token'] != null &&
+        userData['refresh_token'].toString().isNotEmpty) {
+      await saveRefreshToken(userData['refresh_token'].toString());
+    }
+  }
+
+  // Access Token Storage Methods
+  static Future<void> saveAccessToken(String token) async {
+    await box.put('access_token', token);
+  }
+
+  static String? getAccessToken() {
+    final token = box.get('access_token');
+    if (token is String && token.isNotEmpty) {
+      return token;
+    }
+    return null;
+  }
+
+  static Future<void> saveRefreshToken(String token) async {
+    await box.put('refresh_token', token);
+  }
+
+  static String? getRefreshToken() {
+    final token = box.get('refresh_token');
+    if (token is String && token.isNotEmpty) {
+      return token;
+    }
+    return null;
   }
 
   /// Check if user is logged in

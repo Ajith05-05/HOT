@@ -572,6 +572,10 @@ import 'package:house_of_talent/utils/app_messenger.dart';
 //               child: TextField(
 //                 controller: _messageController,
 //                 style: const TextStyle(color: Colors.white),
+//                 keyboardType: TextInputType.multiline,
+//                 minLines: 1,
+//                 maxLines: 5,
+//                 textInputAction: TextInputAction.newline,
 //                 decoration: InputDecoration(
 //                   hintText: 'Type a message...',
 //                   hintStyle: TextStyle(
@@ -581,8 +585,6 @@ import 'package:house_of_talent/utils/app_messenger.dart';
 //                   border: InputBorder.none,
 //                   contentPadding: EdgeInsets.zero,
 //                 ),
-//                 maxLines: null,
-//                 onSubmitted: (_) => _sendMessage(),
 //               ),
 //             ),
 //           ),

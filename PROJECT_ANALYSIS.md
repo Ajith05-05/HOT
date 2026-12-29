@@ -56,7 +56,7 @@ Core feature areas:
 | Feature | Description |
 |---|---|
 | Talent discovery | Search, filter, browse celebrity profiles with categories, pricing, media |
-| Event booking | Subscription-gated 3-step flow to book talents for private events |
+| Event booking | cription-gated 3-step flow to book talents for private events |
 | Concert ticketing | Org-published events with interactive seat maps, seat holds, QR tickets |
 | Auditions | Org-created casting calls with roles; talents apply; PRs assigned |
 | Social feed | Image/video posts by approved talents, likes, comments |

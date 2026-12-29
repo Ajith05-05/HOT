@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:house_of_talent/app_globals.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:house_of_talent/config/api_end_points.dart';
 import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/services/encryption_service.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:house_of_talent/services/user_services.dart';
 import 'package:house_of_talent/services/otp_services.dart';
@@ -16,6 +18,9 @@ import 'package:house_of_talent/providers/customer_provider.dart';
 import 'package:house_of_talent/screens/login_and_registration/login_screen.dart';
 import 'package:house_of_talent/widgets/error handlers/toast_widget.dart';
 import 'package:house_of_talent/main.dart';
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:smart_auth/smart_auth.dart';
 import 'package:house_of_talent/screens/login_and_registration/register_screen_layout.dart';
 import 'package:house_of_talent/widgets/app_bar_circular_back_leading.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
@@ -41,7 +46,13 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
 
   final List<TextEditingController> _otpControllers =
       List.generate(5, (_) => TextEditingController());
-  final List<FocusNode> _otpFocusNodes = List.generate(5, (_) => FocusNode());
+  late final List<FocusNode> _otpFocusNodes;
+
+  Timer? _otpTimer;
+  int _timerSeconds = 0;
+  bool get _isTimerRunning => _timerSeconds > 0;
+  String _lastOtpPhoneNumber = '';
+  final SmartAuth _smartAuth = SmartAuth.instance;
 
   final ImagePicker _picker = ImagePicker();
   XFile? _selectedImage;
@@ -53,6 +64,9 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
   bool _isPhoneVerified = false;
   String _receivedOtp = '';
 
+  final Map<String, String> _errors = {};
+  bool _hasSubmitted = false;
+
   @override
   void initState() {
     super.initState();
@@ -60,11 +74,144 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
     _emailController.addListener(_updateOtpButtonState);
     _dobController.addListener(_updateOtpButtonState);
     _phoneController.addListener(_updateOtpButtonState);
+
+    _otpFocusNodes = List.generate(
+      5,
+      (index) => FocusNode(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.backspace &&
+              _otpControllers[index].text.isEmpty &&
+              index > 0) {
+            _otpControllers[index - 1].clear();
+            _otpFocusNodes[index - 1].requestFocus();
+            _receivedOtp = _otpControllers.map((c) => c.text).join();
+            if (_hasSubmitted) {
+              _updateFieldError('otp');
+            }
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+      ),
+    );
   }
 
   void _updateOtpButtonState() {
     if (mounted) {
+      final currentPhone = _phoneController.text.trim();
+      if (_isOtpSent &&
+          _lastOtpPhoneNumber.isNotEmpty &&
+          currentPhone != _lastOtpPhoneNumber) {
+        _isOtpSent = false;
+        _isPhoneVerified = false;
+        _stopTimer();
+        _smartAuth.removeUserConsentApiListener();
+        for (var c in _otpControllers) {
+          c.clear();
+        }
+        _receivedOtp = '';
+      }
+      if (currentPhone.length != 10) {
+        _errors.remove('otp');
+      }
       setState(() {});
+    }
+  }
+
+  void _startTimer([int seconds = 30]) {
+    _otpTimer?.cancel();
+    setState(() {
+      _timerSeconds = seconds;
+    });
+
+    _otpTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        if (_timerSeconds > 1) {
+          _timerSeconds--;
+        } else {
+          _timerSeconds = 0;
+          timer.cancel();
+        }
+      });
+    });
+  }
+
+  void _stopTimer() {
+    _otpTimer?.cancel();
+    _otpTimer = null;
+    if (mounted) {
+      setState(() {
+        _timerSeconds = 0;
+      });
+    }
+  }
+
+  Future<void> _listenForSms() async {
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+
+    try {
+      await _smartAuth.removeUserConsentApiListener();
+
+      final res = await _smartAuth.getSmsWithUserConsentApi();
+      if (!mounted) return;
+
+      if (res.hasData) {
+        String? code = res.requireData.code;
+        if (code == null || code.trim().length != 5) {
+          final smsBody = res.requireData.sms;
+          code = _extractOtpFromSms(smsBody);
+        }
+
+        if (code != null && code.length == 5) {
+          _applyOtp(code);
+        }
+      }
+    } catch (e) {
+      debugPrint('Error listening for SMS: $e');
+    }
+  }
+
+  String? _extractOtpFromSms(String sms) {
+    final match = RegExp(r'\b\d{5}\b').firstMatch(sms);
+    if (match != null) {
+      return match.group(0);
+    }
+    final fallback = RegExp(r'\d{5}').firstMatch(sms);
+    if (fallback != null) {
+      return fallback.group(0);
+    }
+    return null;
+  }
+
+  void _applyOtp(String code) {
+    final digits = code.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return;
+
+    setState(() {
+      for (int i = 0; i < 5; i++) {
+        if (i < digits.length) {
+          _otpControllers[i].text = digits[i];
+        } else {
+          _otpControllers[i].clear();
+        }
+      }
+      _receivedOtp = _otpControllers.map((c) => c.text).join();
+      if (_hasSubmitted) {
+        _updateFieldError('otp');
+      } else {
+        _errors.remove('otp');
+      }
+    });
+
+    if (digits.length >= 5 && mounted) {
+      FocusScope.of(context).unfocus();
     }
   }
 
@@ -94,8 +241,166 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
     }
   }
 
+  String? _getFieldError(String fieldKey) {
+    switch (fieldKey) {
+      case 'name':
+        final name = _nameController.text.trim();
+        if (name.isEmpty) {
+          return 'Please enter your full name';
+        }
+        if (name.length < 3) {
+          return 'Name must be at least 3 characters';
+        }
+        return null;
+
+      case 'email':
+        final email = _emailController.text.trim();
+        final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+        if (email.isEmpty) {
+          return 'Please enter your email';
+        }
+        if (!emailRegex.hasMatch(email)) {
+          return 'Please enter a valid email address';
+        }
+        return null;
+
+      case 'dob':
+        final dob = _dobController.text.trim();
+        if (dob.isEmpty) {
+          return 'Please select date of birth';
+        }
+        if (!_isAtLeast16YearsOld()) {
+          return 'You must be at least 16 years old to sign up.';
+        }
+        return null;
+
+      case 'phone':
+        final phone = _phoneController.text.trim();
+        if (phone.isEmpty) {
+          return 'Please enter phone number';
+        }
+        if (phone.length != 10) {
+          return 'Please enter a valid 10-digit phone number';
+        }
+        if (!_isPhoneVerified && !_isOtpSent) {
+          return 'Please click Get OTP to verify your phone number';
+        }
+        return null;
+
+      case 'otp':
+        if (_phoneController.text.trim().length != 10) {
+          return null;
+        }
+        if (!_isPhoneVerified && !_isOtpSent) {
+          return null;
+        }
+        if (_isPhoneVerified) {
+          return null;
+        }
+        final otp = _otpControllers.map((c) => c.text).join();
+        if (otp.isEmpty) {
+          return 'Please enter OTP';
+        }
+        if (otp.length != 5) {
+          return 'Please enter the complete OTP';
+        }
+        return null;
+
+      case 'alias':
+        final alias = _aliasController.text.trim();
+        if (alias.isEmpty) {
+          return 'Please enter your alias';
+        }
+        if (alias.length > 20) {
+          return 'Alias must be at most 20 characters';
+        }
+        return null;
+
+      case 'aboutMe':
+        final aboutMe = _aboutMeController.text.trim();
+        if (aboutMe.isEmpty) {
+          return 'Please tell us about yourself';
+        }
+        return null;
+
+      case 'password':
+        final password = _passwordController.text;
+        if (password.isEmpty) {
+          return 'Please enter password';
+        }
+        return null;
+
+      case 'confirmPassword':
+        final confirmPassword = _confirmPasswordController.text;
+        if (confirmPassword.isEmpty) {
+          return 'Please confirm your password';
+        }
+        if (confirmPassword != _passwordController.text) {
+          return 'Passwords do not match';
+        }
+        return null;
+
+      default:
+        return null;
+    }
+  }
+
+  bool _validateAllFields() {
+    final fields = [
+      'name',
+      'email',
+      'dob',
+      'phone',
+      'otp',
+      'alias',
+      'aboutMe',
+      'password',
+      'confirmPassword',
+    ];
+    final Map<String, String> newErrors = {};
+    for (final field in fields) {
+      final error = _getFieldError(field);
+      if (error != null) {
+        newErrors[field] = error;
+      }
+    }
+    setState(() {
+      _errors.clear();
+      _errors.addAll(newErrors);
+    });
+    return newErrors.isEmpty;
+  }
+
+  void _updateFieldError(String fieldKey) {
+    if (!_hasSubmitted) return;
+    setState(() {
+      final error = _getFieldError(fieldKey);
+      if (error == null) {
+        _errors.remove(fieldKey);
+      } else {
+        _errors[fieldKey] = error;
+      }
+
+      if (fieldKey == 'password' &&
+          _confirmPasswordController.text.isNotEmpty) {
+        final confirmError = _getFieldError('confirmPassword');
+        if (confirmError == null) {
+          _errors.remove('confirmPassword');
+        } else {
+          _errors['confirmPassword'] = confirmError;
+        }
+      }
+
+      if (fieldKey == 'phone') {
+        _errors.remove('otp');
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _stopTimer();
+    _smartAuth.removeUserConsentApiListener();
     _nameController.dispose();
     _emailController.dispose();
     _dobController.dispose();
@@ -119,6 +424,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
     if (image != null && mounted) {
       setState(() {
         _selectedImage = image;
+        _errors.remove('image');
       });
       if (mounted) {
         await _uploadImage(image);
@@ -128,9 +434,6 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
 
   Future<void> _uploadImage(XFile image) async {
     if (!mounted) return;
-    // Use navigatorKey to get a valid BuildContext
-    final navigatorContext = navigatorKey.currentContext;
-    if (navigatorContext == null) return;
     setState(() {
       _isLoading = true;
     });
@@ -142,26 +445,18 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
       setState(() {
         _uploadedImageUrl = url;
         _isLoading = false;
+        if (url == null) {
+          _errors['image'] = 'Failed to upload image. Please try again.';
+        } else {
+          _errors.remove('image');
+        }
       });
-
-      if (url == null && mounted) {
-        AppMessenger.showSnackBar(navigatorContext, 
-          const HOTSnackbarWidget(
-            displayText: 'Failed to upload image. Please try again.',
-          ).errorSnackbar(),
-        );
-      }
-    } catch (e) {
+    } catch (e, st) {
+      HttpLogger.logEvent('RegisterPR.uploadImage', 'Upload failed: $e\n$st');
       setState(() {
         _isLoading = false;
+        _errors['image'] = 'Failed to upload image. Please try again.';
       });
-      if (mounted) {
-        AppMessenger.showSnackBar(navigatorContext, 
-          const HOTSnackbarWidget(
-            displayText: 'Failed to upload image. Please try again.',
-          ).errorSnackbar(),
-        );
-      }
     }
   }
 
@@ -180,14 +475,19 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
         filename: p.basename(imageFile.path),
       ));
 
-    final response = await request.send();
+    final response = await HttpLogger.logMultipart(
+      tag: 'RegisterPR.uploadImage',
+      request: request,
+    );
     if (response.statusCode == 200 || response.statusCode == 201) {
-      final body = await response.stream.bytesToString();
-      final decoded = json.decode(body);
+      final decoded = json.decode(response.body);
       final data = decoded['result']?['data'];
-      return data != null && data is List && data.isNotEmpty
+      final location = data != null && data is List && data.isNotEmpty
           ? data[0]['location']
           : null;
+      HttpLogger.logEvent('RegisterPR.uploadImage', 'Parsed image URL',
+          {'location': location});
+      return location;
     }
     return null;
   }
@@ -227,31 +527,26 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
         _dobController.text =
             "${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}";
       });
+      _updateFieldError('dob');
     }
   }
 
   Future<void> _getOtp() async {
     if (!mounted) return;
-    final navigatorContext = navigatorKey.currentContext;
-    if (navigatorContext == null) return;
 
     // Enforce minimum age of 16 years
     if (!_isAtLeast16YearsOld()) {
-      AppMessenger.showSnackBar(navigatorContext, 
-        const HOTSnackbarWidget(
-                displayText: 'You must be at least 16 years old to sign up.')
-            .errorSnackbar(),
-      );
+      setState(() {
+        _errors['dob'] = 'You must be at least 16 years old to sign up.';
+      });
       return;
     }
 
     if (_phoneController.text.trim().isEmpty ||
         _phoneController.text.trim().length != 10) {
-      AppMessenger.showSnackBar(navigatorContext, 
-        const HOTSnackbarWidget(
-                displayText: 'Please enter a valid 10-digit phone number')
-            .errorSnackbar(),
-      );
+      setState(() {
+        _errors['phone'] = 'Please enter a valid 10-digit phone number';
+      });
       return;
     }
 
@@ -259,192 +554,168 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
         .read(loginProvider.notifier)
         .checkCustomer(number: _phoneController.text.trim());
     if (exists) {
-      AppMessenger.showSnackBar(navigatorContext, 
-        const HOTSnackbarWidget(
-          displayText: 'User already exists with this number.',
-        ).errorSnackbar(),
-      );
+      setState(() {
+        _errors['phone'] = 'User already exists with this number.';
+      });
       return;
     }
 
     setState(() {
       _isLoading = true;
+      _errors.remove('phone');
+      _errors.remove('otp');
     });
 
     try {
       final result =
           await OtpServices.generateOtp(_phoneController.text.trim());
       final otpResponse = jsonDecode(result.body);
+      HttpLogger.logEvent('RegisterPR.sendOtp', 'Parsed OTP response', {
+        'success': otpResponse['success'],
+        'message': otpResponse['message'],
+      });
 
       if (otpResponse["success"] == 1) {
         setState(() {
           _isOtpSent = true;
+          _lastOtpPhoneNumber = _phoneController.text.trim();
           _isPhoneVerified = false;
           _isLoading = false;
+          _errors.remove('otp');
         });
+
+        // Clear boxes on (re)send
+        for (var c in _otpControllers) {
+          c.clear();
+        }
+        _receivedOtp = '';
+        if (_otpFocusNodes.isNotEmpty) {
+          _otpFocusNodes[0].requestFocus();
+        }
+
+        // Start 30-second countdown timer and start listening for SMS
+        _startTimer(30);
+        _listenForSms();
+
+        if (_hasSubmitted) {
+          _updateFieldError('otp');
+        }
         if (mounted) {
-          AppMessenger.showSnackBar(navigatorContext, 
-            const HOTSnackbarWidget(displayText: 'OTP sent successfully!')
-                .informationSnackbar(),
-          );
+          final navigatorContext = navigatorKey.currentContext;
+          if (navigatorContext != null) {
+            AppMessenger.showSnackBar(
+              navigatorContext,
+              const HOTSnackbarWidget(displayText: 'OTP sent successfully!')
+                  .informationSnackbar(),
+            );
+          }
         }
       } else {
         setState(() {
           _isLoading = false;
+          _errors['phone'] = otpResponse["message"] ?? 'Failed to send OTP';
         });
-        final errorContext = navigatorKey.currentContext;
-        if (mounted && errorContext != null) {
-          AppMessenger.showSnackBar(errorContext, 
-            HOTSnackbarWidget(
-              displayText: otpResponse["message"] ?? 'Failed to send OTP',
-            ).errorSnackbar(),
-          );
-        }
       }
-    } catch (e) {
+    } catch (e, st) {
+      HttpLogger.logEvent('RegisterPR.sendOtp', 'Send OTP failed: $e\n$st');
       setState(() {
         _isLoading = false;
+        _errors['phone'] = 'Error sending OTP. Please try again.';
       });
-      final errorContext = navigatorKey.currentContext;
-      if (mounted && errorContext != null) {
-        AppMessenger.showSnackBar(errorContext, 
-          const HOTSnackbarWidget(displayText: 'Error sending OTP')
-              .errorSnackbar(),
-        );
-      }
     }
   }
 
   void _onOtpChanged(int index, String value) {
-    if (value.isNotEmpty && index < 4) {
-      _otpFocusNodes[index + 1].requestFocus();
-    } else if (value.isEmpty && index > 0) {
-      _otpFocusNodes[index - 1].requestFocus();
+    if (value.isEmpty) {
+      if (index > 0) {
+        _otpFocusNodes[index - 1].requestFocus();
+      }
+      _receivedOtp = _otpControllers.map((c) => c.text).join();
+      if (_hasSubmitted) {
+        _updateFieldError('otp');
+      }
+      return;
     }
 
-    // Build OTP string
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+
+    // Handle paste or auto-fill of multiple digits
+    if (digits.length > 1) {
+      if (digits.length >= 5) {
+        _applyOtp(digits.substring(0, 5));
+        return;
+      } else {
+        for (int i = 0; i < digits.length && (index + i) < 5; i++) {
+          _otpControllers[index + i].text = digits[i];
+        }
+        final nextIndex = (index + digits.length).clamp(0, 4);
+        _otpFocusNodes[nextIndex].requestFocus();
+        _receivedOtp = _otpControllers.map((c) => c.text).join();
+        if (_hasSubmitted) {
+          _updateFieldError('otp');
+        }
+        return;
+      }
+    }
+
+    // Single digit manual entry
+    if (digits.isNotEmpty) {
+      _otpControllers[index].text = digits[digits.length - 1];
+      _otpControllers[index].selection =
+          const TextSelection.collapsed(offset: 1);
+      if (index < 4) {
+        _otpFocusNodes[index + 1].requestFocus();
+      } else {
+        _otpFocusNodes[index].unfocus();
+      }
+    }
+
     _receivedOtp = _otpControllers.map((c) => c.text).join();
+    if (_hasSubmitted) {
+      _updateFieldError('otp');
+    } else if (_receivedOtp.length == 5) {
+      setState(() => _errors.remove('otp'));
+    }
   }
 
   Future<void> _verifyOtpAndSubmit() async {
     if (!mounted) return;
-    final navigatorContext = navigatorKey.currentContext;
-    if (navigatorContext == null) return;
-    final messenger = ScaffoldMessenger.of(navigatorContext);
 
-    // Validation
-    if (_nameController.text.trim().isEmpty ||
-        _nameController.text.trim().length < 3) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(
-                displayText: 'Name must be at least 3 characters')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
-    final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
-    if (_emailController.text.trim().isEmpty ||
-        !emailRegex.hasMatch(_emailController.text.trim())) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(
-                displayText: 'Please enter a valid email address')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
-    if (_dobController.text.trim().isEmpty) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(displayText: 'Please select date of birth')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
-    if (_phoneController.text.trim().isEmpty ||
-        _phoneController.text.trim().length != 10) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(
-                displayText: 'Please enter a valid 10-digit phone number')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
+    _hasSubmitted = true;
     _receivedOtp = _otpControllers.map((c) => c.text).join();
 
-    if (!_isOtpSent) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(displayText: 'Please verify your number')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
-    if (_receivedOtp.length != 5) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(displayText: 'Please enter the complete OTP')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
-    if (_aliasController.text.trim().isEmpty) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(displayText: 'Please enter your alias')
-            .errorSnackbar(),
-      );
-      return;
-    }
-    if (_aliasController.text.trim().length > 20) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(
-                displayText: 'Alias must be at most 20 characters')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
-    if (_aboutMeController.text.trim().isEmpty) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(displayText: 'Please tell us about yourself')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
-    if (_passwordController.text.isEmpty) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(displayText: 'Please enter password')
-            .errorSnackbar(),
-      );
-      return;
-    }
-
-    if (_passwordController.text != _confirmPasswordController.text) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(displayText: 'Passwords do not match')
-            .errorSnackbar(),
-      );
+    if (!_validateAllFields()) {
       return;
     }
 
     setState(() {
       _isLoading = true;
+      _errors.remove('submit');
     });
+
+    final navigatorContext = navigatorKey.currentContext;
+    if (navigatorContext == null) return;
+    final messenger = ScaffoldMessenger.of(navigatorContext);
 
     try {
       // Verify OTP
       final result = await OtpServices.verfiyOtp(
           _phoneController.text.trim(), _receivedOtp);
       final verifyOtp = jsonDecode(result.body);
+      HttpLogger.logEvent('RegisterPR.submit', 'Parsed verify-OTP response', {
+        'success': verifyOtp['success'],
+        'message': verifyOtp['message'],
+      });
 
       if (verifyOtp["success"] == 1) {
+        _stopTimer();
+        _smartAuth.removeUserConsentApiListener();
         setState(() {
           _isPhoneVerified = true;
+          _errors.remove('otp');
         });
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           const HOTSnackbarWidget(displayText: "OTP verified successfully")
               .informationSnackbar(),
         );
@@ -478,21 +749,21 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
           customerFullData["create_customer"]["profile_image"] =
               _uploadedImageUrl;
         }
+        HttpLogger.logEvent(
+            'RegisterPR.submit', 'Customer payload built', customerFullData);
 
         // Check if phone exists
         final phoneExists = await ref
             .read(loginProvider.notifier)
             .checkCustomer(number: _phoneController.text.trim());
+        HttpLogger.logEvent('RegisterPR.submit', 'Phone exists check',
+            {'phone': _phoneController.text.trim(), 'exists': phoneExists});
 
         if (phoneExists) {
-          messenger.clearSnackBars();
-          AppMessenger.showSnackBar(context, 
-            const HOTSnackbarWidget(
-              displayText: "An account already exists for this phone number.",
-            ).errorSnackbar(),
-          );
           setState(() {
             _isLoading = false;
+            _errors['phone'] =
+                "An account already exists for this phone number.";
           });
           return;
         }
@@ -501,21 +772,19 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
         final List<Map> customerData = await ref
             .read(loginProvider.notifier)
             .createCustomer(customerFullData);
+        HttpLogger.logEvent(
+            'RegisterPR.submit', 'createCustomer result', customerData);
 
         if (customerData.isEmpty) {
-          messenger.clearSnackBars();
-          AppMessenger.showSnackBar(context, 
-            const HOTSnackbarWidget(
-              displayText:
-                  "Something went wrong in creating your account, try again!",
-            ).errorSnackbar(),
-          );
           setState(() {
             _isLoading = false;
+            _errors['submit'] =
+                "Something went wrong in creating your account, try again!";
           });
         } else {
           messenger.clearSnackBars();
-          AppMessenger.showSnackBar(context, 
+          AppMessenger.showSnackBar(
+            context,
             const HOTSnackbarWidget(
               displayText: "Account created successfully, Please Log in!",
             ).informationSnackbar(),
@@ -534,26 +803,18 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
         }
       } else {
         // Invalid OTP
-        if (verifyOtp["message"] == "Invalid OTP. Please Try Again" ||
-            verifyOtp["message"] ==
-                "OTP Expired or already Verified. Please Resend OTP") {
-          AppMessenger.showSnackBar(context, 
-            HOTSnackbarWidget(displayText: 'Invalid OTP. Please Try Again')
-                .errorSnackbar(),
-          );
-        }
         setState(() {
           _isLoading = false;
+          _errors['otp'] =
+              verifyOtp["message"] ?? 'Invalid OTP. Please Try Again';
         });
       }
-    } catch (error) {
-      AppMessenger.showSnackBar(context, 
-        const HOTSnackbarWidget(
-          displayText: "Something went wrong, Please try again!",
-        ).errorSnackbar(),
-      );
+    } catch (error, stackTrace) {
+      HttpLogger.logEvent(
+          'RegisterPR.submit', 'Registration failed: $error\n$stackTrace');
       setState(() {
         _isLoading = false;
+        _errors['submit'] = "Something went wrong, Please try again!";
       });
     }
   }
@@ -618,50 +879,69 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
 
                     // Profile Image
                     Center(
-                      child: Stack(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          _selectedImage == null
-                              ? ProfileImageWidget(
-                                  size: registerProfileImageDiameter(
-                                    screenWidth,
-                                    phoneFraction: 0.3,
-                                  ),
-                                )
-                              : ProfileImageWidget(
-                                  imageFile: File(_selectedImage!.path),
-                                  size: registerProfileImageDiameter(
-                                    screenWidth,
-                                    phoneFraction: 0.3,
-                                  ),
-                                ),
-                          Positioned(
-                            bottom: 0,
-                            right: 0,
-                            child: GestureDetector(
-                              onTap: _isLoading ? null : _pickImage,
-                              child: Container(
-                                padding: EdgeInsets.all(screenWidth * 0.02),
-                                decoration: const BoxDecoration(
-                                  color: AppColors.rainbowAccent,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: _isLoading
-                                    ? SizedBox(
-                                        width: registerIconSize(
-                                            screenWidth, 0.035),
-                                        height: registerIconSize(
-                                            screenWidth, 0.035),
-                                        child: const GradientCircularProgressIndicator(strokeWidth: 2),
-                                      )
-                                    : Icon(
-                                        Icons.edit,
-                                        color: Colors.white,
-                                        size:
-                                            registerIconSize(screenWidth, 0.04),
+                          Stack(
+                            children: [
+                              _selectedImage == null
+                                  ? ProfileImageWidget(
+                                      size: registerProfileImageDiameter(
+                                        screenWidth,
+                                        phoneFraction: 0.3,
                                       ),
+                                    )
+                                  : ProfileImageWidget(
+                                      imageFile: File(_selectedImage!.path),
+                                      size: registerProfileImageDiameter(
+                                        screenWidth,
+                                        phoneFraction: 0.3,
+                                      ),
+                                    ),
+                              Positioned(
+                                bottom: 0,
+                                right: 0,
+                                child: GestureDetector(
+                                  onTap: _isLoading ? null : _pickImage,
+                                  child: Container(
+                                    padding: EdgeInsets.all(screenWidth * 0.02),
+                                    decoration: const BoxDecoration(
+                                      color: AppColors.rainbowAccent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: _isLoading
+                                        ? SizedBox(
+                                            width: registerIconSize(
+                                                screenWidth, 0.035),
+                                            height: registerIconSize(
+                                                screenWidth, 0.035),
+                                            child:
+                                                const GradientCircularProgressIndicator(
+                                                    strokeWidth: 2),
+                                          )
+                                        : Icon(
+                                            Icons.edit,
+                                            color: Colors.white,
+                                            size: registerIconSize(
+                                                screenWidth, 0.04),
+                                          ),
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
+                          if (_errors['image'] != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              _errors['image']!,
+                              style: TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: registerFontFromPx(
+                                    screenWidth, 12, maxOnTablet: 14),
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -672,6 +952,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                     _buildLabel('Full Name', screenWidth),
                     _buildTextField(
                       controller: _nameController,
+                      errorKey: 'name',
                       icon: Icons.person_outline,
                       hintText: 'Enter your full name',
                       screenWidth: screenWidth,
@@ -683,6 +964,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                     _buildLabel('Email Address', screenWidth),
                     _buildTextField(
                       controller: _emailController,
+                      errorKey: 'email',
                       icon: Icons.email_outlined,
                       hintText: 'Enter your email',
                       keyboardType: TextInputType.emailAddress,
@@ -698,6 +980,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                       child: AbsorbPointer(
                         child: _buildTextField(
                           controller: _dobController,
+                          errorKey: 'dob',
                           icon: Icons.calendar_today_outlined,
                           hintText: 'YYYY-MM-DD',
                           screenWidth: screenWidth,
@@ -710,10 +993,12 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                     // Phone Number; Get OTP only when 10 digits
                     _buildLabel('Phone Number', screenWidth),
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: _buildTextField(
                             controller: _phoneController,
+                            errorKey: 'phone',
                             icon: Icons.phone_outlined,
                             hintText: 'Enter phone number',
                             keyboardType: TextInputType.phone,
@@ -725,41 +1010,57 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                             ],
                           ),
                         ),
-                        if (_phoneController.text.trim().length == 10) ...[
+                        if (_phoneController.text.trim().length == 10 && !_isPhoneVerified) ...[
                           SizedBox(width: screenWidth * 0.03),
-                          GestureDetector(
-                            onTap: _isLoading ? null : _getOtp,
-                            child: Container(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: screenWidth * 0.035,
-                                vertical: screenWidth * 0.025,
-                              ),
-                              decoration: BoxDecoration(
-                                border: Border.all(
-                                    color: _canGetOtp
-                                        ? AppColors.rainbowAccent
-                                        : Colors.grey),
-                                borderRadius: BorderRadius.circular(24),
-                              ),
-                              child: _isLoading
-                                  ? SizedBox(
-                                      width: screenWidth * 0.04,
-                                      height: screenWidth * 0.04,
-                                      child: const GradientCircularProgressIndicator(strokeWidth: 2),
-                                    )
-                                  : Text(
-                                      'Get OTP',
-                                      style: TextStyle(
-                                        color: _canGetOtp
-                                            ? AppColors.rainbowAccent
-                                            : Colors.grey,
-                                        fontSize: registerFont(
-                                            screenWidth, 0.035,
-                                            maxOnTablet: 17),
-                                        fontWeight: FontWeight.bold,
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: GestureDetector(
+                              onTap: (_isLoading ||
+                                      _isTimerRunning ||
+                                      !_canGetOtp ||
+                                      _isPhoneVerified)
+                                  ? null
+                                  : _getOtp,
+                              child: Container(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: screenWidth * 0.035,
+                                  vertical: screenWidth * 0.025,
+                                ),
+                                decoration: BoxDecoration(
+                                  border: Border.all(
+                                      color: (_canGetOtp &&
+                                              !_isTimerRunning &&
+                                              !_isPhoneVerified)
+                                          ? AppColors.rainbowAccent
+                                          : Colors.grey),
+                                  borderRadius: BorderRadius.circular(24),
+                                ),
+                                child: _isLoading
+                                    ? SizedBox(
+                                        width: screenWidth * 0.04,
+                                        height: screenWidth * 0.04,
+                                        child:
+                                            const GradientCircularProgressIndicator(
+                                                strokeWidth: 2),
+                                      )
+                                    : Text(
+                                        _isTimerRunning
+                                            ? '${_timerSeconds}s'
+                                            : (_isOtpSent ? 'Resend OTP' : 'Get OTP'),
+                                        style: TextStyle(
+                                          color: (_canGetOtp &&
+                                                  !_isTimerRunning &&
+                                                  !_isPhoneVerified)
+                                              ? AppColors.rainbowAccent
+                                              : Colors.grey,
+                                          fontSize: registerFont(
+                                              screenWidth, 0.035,
+                                              maxOnTablet: 17),
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                        textScaleFactor: 1.0,
                                       ),
-                                      textScaleFactor: 1.0,
-                                    ),
+                              ),
                             ),
                           ),
                         ],
@@ -781,7 +1082,11 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                             width: otpCell,
                             height: otpCell,
                             decoration: BoxDecoration(
-                              border: Border.all(color: Colors.grey),
+                              border: Border.all(
+                                color: _errors['otp'] != null
+                                    ? Colors.redAccent
+                                    : Colors.grey,
+                              ),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: TextField(
@@ -789,7 +1094,6 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                               focusNode: _otpFocusNodes[index],
                               textAlign: TextAlign.center,
                               keyboardType: TextInputType.number,
-                              maxLength: 1,
                               style: TextStyle(
                                 color: Colors.white,
                                 fontSize: registerFontFromPx(
@@ -799,6 +1103,10 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                                 ),
                                 fontWeight: FontWeight.bold,
                               ),
+                              autofillHints: const [AutofillHints.oneTimeCode],
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
                               decoration: const InputDecoration(
                                 counterText: '',
                                 border: InputBorder.none,
@@ -809,24 +1117,22 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                         }),
                       ),
 
-                      SizedBox(height: screenHeight * 0.015),
-
-                      // Resend OTP
-                      Center(
-                        child: TextButton(
-                          onPressed:
-                              (_isLoading || !_canGetOtp) ? null : _getOtp,
+                      if (_errors['otp'] != null) ...[
+                        const SizedBox(height: 6),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4),
                           child: Text(
-                            'Resend OTP',
+                            _errors['otp']!,
                             style: TextStyle(
-                              color: Colors.grey,
-                              fontSize: registerFont(screenWidth, 0.035,
-                                  maxOnTablet: 17),
+                              color: Colors.redAccent,
+                              fontSize: registerFontFromPx(
+                                  screenWidth, 12, maxOnTablet: 14),
                             ),
-                            textScaleFactor: 1.0,
                           ),
                         ),
-                      ),
+                      ],
+
+
 
                       SizedBox(height: screenHeight * 0.015),
                     ] else
@@ -836,6 +1142,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                     _buildLabel('Alias', screenWidth),
                     _buildTextField(
                       controller: _aliasController,
+                      errorKey: 'alias',
                       icon: Icons.person_outline,
                       hintText: 'Enter your alias (max 20 characters)',
                       screenWidth: screenWidth,
@@ -850,6 +1157,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                     _buildLabel('About Me', screenWidth),
                     _buildTextField(
                       controller: _aboutMeController,
+                      errorKey: 'aboutMe',
                       icon: Icons.info_outline,
                       hintText: 'Tell us about yourself...',
                       screenWidth: screenWidth,
@@ -862,6 +1170,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                     _buildLabel('New Password', screenWidth),
                     _buildTextField(
                       controller: _passwordController,
+                      errorKey: 'password',
                       icon: Icons.lock_outline,
                       hintText: '••••••••',
                       obscureText: !_isPasswordVisible,
@@ -887,6 +1196,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                     _buildLabel('Confirm Password', screenWidth),
                     _buildTextField(
                       controller: _confirmPasswordController,
+                      errorKey: 'confirmPassword',
                       icon: Icons.lock_outline,
                       hintText: '••••••••',
                       obscureText: !_isConfirmPasswordVisible,
@@ -909,6 +1219,23 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
 
                     SizedBox(height: screenHeight * 0.03),
 
+                    // General / Submit inline error
+                    if (_errors['submit'] != null) ...[
+                      Center(
+                        child: Text(
+                          _errors['submit']!,
+                          style: TextStyle(
+                            color: Colors.redAccent,
+                            fontSize: registerFontFromPx(
+                                screenWidth, 13, maxOnTablet: 15),
+                            fontWeight: FontWeight.w500,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      SizedBox(height: screenHeight * 0.02),
+                    ],
+
                     // Submit Button
                     SizedBox(
                       width: double.infinity,
@@ -921,7 +1248,7 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
                             : Text(
                                 'VERIFY & SUBMIT',
                                 style: TextStyle(
-                                  color: Color(0xFF131313),
+                                  color: const Color(0xFF131313),
                                   fontSize: registerFont(screenWidth, 0.04,
                                       maxOnTablet: 19),
                                   fontWeight: FontWeight.bold,
@@ -968,42 +1295,83 @@ class _RegisterPRScreenState extends ConsumerState<RegisterPRScreen> {
     Widget? suffixIcon,
     int maxLines = 1,
     List<TextInputFormatter>? inputFormatters,
+    String? errorKey,
+    String? errorText,
+    ValueChanged<String>? onChanged,
   }) {
-    return TextField(
-      controller: controller,
-      keyboardType: keyboardType,
-      readOnly: readOnly,
-      obscureText: obscureText,
-      maxLines: maxLines,
-      inputFormatters: inputFormatters,
-      style: TextStyle(
-        color: Colors.white,
-        fontSize: registerFontFromPx(screenWidth, 16, maxOnTablet: 18),
-      ),
-      decoration: InputDecoration(
-        prefixIcon: Icon(
-          icon,
-          color: Colors.grey,
-          size: registerIconSize(screenWidth, 0.055),
+    final String? effectiveError =
+        errorText ?? (errorKey != null ? _errors[errorKey] : null);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: controller,
+          keyboardType: keyboardType,
+          readOnly: readOnly,
+          obscureText: obscureText,
+          maxLines: maxLines,
+          inputFormatters: inputFormatters,
+          onChanged: (value) {
+            onChanged?.call(value);
+            if (errorKey != null) {
+              _updateFieldError(errorKey);
+            }
+          },
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: registerFontFromPx(screenWidth, 16, maxOnTablet: 18),
+          ),
+          decoration: InputDecoration(
+            prefixIcon: Icon(
+              icon,
+              color: effectiveError != null ? Colors.redAccent : Colors.grey,
+              size: registerIconSize(screenWidth, 0.055),
+            ),
+            suffixIcon: suffixIcon,
+            hintText: hintText,
+            hintStyle: TextStyle(
+              color: Colors.grey.withOpacity(0.5),
+              fontSize: registerFontFromPx(screenWidth, 14, maxOnTablet: 16),
+            ),
+            filled: true,
+            fillColor: Colors.transparent,
+            border: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null ? Colors.redAccent : Colors.white,
+              ),
+            ),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null
+                    ? Colors.redAccent
+                    : Colors.white.withOpacity(.3),
+              ),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null
+                    ? Colors.redAccent
+                    : AppColors.rainbowAccent,
+              ),
+            ),
+          ),
         ),
-        suffixIcon: suffixIcon,
-        hintText: hintText,
-        hintStyle: TextStyle(
-          color: Colors.grey.withOpacity(0.5),
-          fontSize: registerFontFromPx(screenWidth, 14, maxOnTablet: 16),
-        ),
-        filled: true,
-        fillColor: Colors.transparent,
-        border: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Colors.white),
-        ),
-        enabledBorder: UnderlineInputBorder(
-          borderSide: BorderSide(color: Colors.white.withOpacity(.3)),
-        ),
-        focusedBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: AppColors.rainbowAccent),
-        ),
-      ),
+        if (effectiveError != null) ...[
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: Text(
+              effectiveError,
+              style: TextStyle(
+                color: Colors.redAccent,
+                fontSize: registerFontFromPx(screenWidth, 12, maxOnTablet: 14),
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

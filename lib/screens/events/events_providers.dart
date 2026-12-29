@@ -6,6 +6,7 @@ import 'package:house_of_talent/services/event_services.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/services/order_services.dart';
 import 'package:house_of_talent/models/event_category_model.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 
 /// Holds the list of events returned from the API along with loading/error flags.
 class EventsState {
@@ -53,6 +54,10 @@ class EventsNotifier extends StateNotifier<EventsState> {
 
     try {
       final userId = HiveStorageService.getUserId();
+      HttpLogger.logEvent(
+        'EventsNotifier.fetchEvents',
+        'Initiating fetch events for userId: $userId',
+      );
       if (userId == null) {
         throw Exception('User ID not found');
       }
@@ -68,6 +73,10 @@ class EventsNotifier extends StateNotifier<EventsState> {
           // NEW API: grouped events
           if (result['events'] is List) {
             final List events = result['events'];
+            HttpLogger.logEvent(
+              'EventsNotifier.fetchEvents',
+              'Parsing grouped events from response (count: ${events.length})',
+            );
 
             for (final eventGroup in events) {
               if (eventGroup is! Map) continue;
@@ -107,6 +116,10 @@ class EventsNotifier extends StateNotifier<EventsState> {
           // LEGACY API: flat list
           else if (result['data'] is List) {
             final List orders = result['data'];
+            HttpLogger.logEvent(
+              'EventsNotifier.fetchEvents',
+              'Parsing flat orders list from response (count: ${orders.length})',
+            );
             final Map<int, Map<String, dynamic>> eventsMap = {};
 
             for (final order in orders) {
@@ -142,19 +155,42 @@ class EventsNotifier extends StateNotifier<EventsState> {
         }
 
         final sortedEvents = _sortEventsByNewest(parsedEvents);
+        HttpLogger.logEvent(
+          'EventsNotifier.fetchEvents',
+          'Successfully parsed and sorted ${sortedEvents.length} events',
+          {
+            'events_count': sortedEvents.length,
+            'event_names': sortedEvents
+                .map((e) => e['event_data']?['user_event_name'])
+                .toList(),
+          },
+        );
         state = state.copyWith(
           events: sortedEvents,
           isLoading: false,
           hasError: false,
         );
       } else {
+        HttpLogger.logEvent(
+          'EventsNotifier.fetchEvents',
+          'Fetch events returned non-success response',
+          {
+            'success': data['success'],
+            'status_code': data['status_code'],
+            'message': data['message'],
+          },
+        );
         state = state.copyWith(
           events: [],
           isLoading: false,
           hasError: false,
         );
       }
-    } catch (e) {
+    } catch (e, st) {
+      HttpLogger.logEvent(
+        'EventsNotifier.fetchEvents',
+        'Error fetching events: $e\n$st',
+      );
       debugPrint('❌ Error fetching events (provider): $e');
       state = state.copyWith(
         isLoading: false,
@@ -383,13 +419,26 @@ class EventDetailNotifier extends StateNotifier<EventDetailState?> {
 
   /// Load a single event and its talents from the API by eventId.
   Future<void> loadForEvent(
-    int userId,
-    int eventId,
+    int? userId,
+    int? eventId,
   ) async {
+    if (userId == null || eventId == null) {
+      HttpLogger.logEvent(
+        'EventDetailNotifier.loadForEvent',
+        'Aborting loadForEvent: userId ($userId) or eventId ($eventId) is null',
+      );
+      state = null;
+      return;
+    }
+
     // Set loading state
     state = EventDetailState.loading();
 
     try {
+      HttpLogger.logEvent(
+        'EventDetailNotifier.loadForEvent',
+        'Loading event detail for userId: $userId, eventId: $eventId',
+      );
       // Fetch only this customer's specific event instead of all orders
       final response = await EventServices.getCustomerOrder(userId, eventId);
       final data = jsonDecode(response.body);
@@ -484,16 +533,42 @@ class EventDetailNotifier extends StateNotifier<EventDetailState?> {
           final eventData = matched['event_data'] as Map<String, dynamic>;
           final talents =
               (matched['talents'] as List).whereType<Map<String, dynamic>>().toList();
+          HttpLogger.logEvent(
+            'EventDetailNotifier.loadForEvent',
+            'Event detail loaded successfully for eventId: $eventId',
+            {
+              'event_id': eventId,
+              'event_name': eventData['user_event_name'],
+              'talents_count': talents.length,
+            },
+          );
           state = EventDetailState.from(eventData, talents);
         } else {
+          HttpLogger.logEvent(
+            'EventDetailNotifier.loadForEvent',
+            'Event not found in response for eventId: $eventId',
+          );
           // Event not found, set to null (not loading)
           state = null;
         }
       } else {
+        HttpLogger.logEvent(
+          'EventDetailNotifier.loadForEvent',
+          'API returned non-success response for eventId: $eventId',
+          {
+            'success': data['success'],
+            'status_code': data['status_code'],
+            'message': data['message'],
+          },
+        );
         // API call failed, set to null (not loading)
         state = null;
       }
-    } catch (e) {
+    } catch (e, st) {
+      HttpLogger.logEvent(
+        'EventDetailNotifier.loadForEvent',
+        'Error loading event detail: $e\n$st',
+      );
       debugPrint('❌ Error loading event detail (provider): $e');
       // On error, set to null so UI shows empty instead of stale data.
       state = null;
@@ -549,7 +624,16 @@ class MyTalentEventsState {
 class MyTalentEventsNotifier extends StateNotifier<MyTalentEventsState> {
   MyTalentEventsNotifier() : super(MyTalentEventsState.initial());
 
-  Future<void> fetchMyTalentEvents(int id) async {
+  Future<void> fetchMyTalentEvents(int? id) async {
+    if (id == null) {
+      state = state.copyWith(
+        isLoading: false,
+        hasError: false,
+        events: [],
+      );
+      return;
+    }
+
     state = state.copyWith(
       isLoading: true,
       hasError: false,

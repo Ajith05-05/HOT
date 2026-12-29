@@ -1,8 +1,50 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/models/org_event_model.dart';
+import 'package:house_of_talent/services/chatnotification_service.dart';
+import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/services/org_event_service.dart';
+import 'package:house_of_talent/utils/org_event_seat_utils.dart';
+
+/// Outcome of a talent answering an organization's event invite.
+enum TalentResponseResult { saved, unchanged, failed }
+
+int? _talentEntryIndex(dynamic rawTalentDetails, int talentId) {
+  if (rawTalentDetails is! List) return null;
+  final index = rawTalentDetails
+      .indexWhere((e) => e is Map && int.tryParse('${e['id']}') == talentId);
+  return index < 0 ? null : index;
+}
+
+/// The `status` already stored for [talentId] in a raw `talent_details` list.
+String? talentResponseStatus(dynamic rawTalentDetails, int talentId) {
+  final index = _talentEntryIndex(rawTalentDetails, talentId);
+  if (index == null) return null;
+  final status = (rawTalentDetails as List)[index]['status']?.toString().trim();
+  return (status == null || status.isEmpty) ? null : status.toLowerCase();
+}
+
+/// Copy of a raw `talent_details` list with [status] (and when it was set) on
+/// the entry for [talentId]; every other entry and field is left as it was.
+/// Null when that talent is not on the event.
+List<dynamic>? applyTalentResponse(
+  dynamic rawTalentDetails,
+  int talentId,
+  String status, {
+  required String respondedAt,
+}) {
+  final index = _talentEntryIndex(rawTalentDetails, talentId);
+  if (index == null) return null;
+  final updated = List<dynamic>.of(rawTalentDetails as List);
+  updated[index] = <String, dynamic>{
+    ...Map<String, dynamic>.from(updated[index] as Map),
+    'status': status,
+    'responded_at': respondedAt,
+  };
+  return updated;
+}
 
 class PublicOrgEventsState {
   final List<OrgEventModel> events;
@@ -93,6 +135,84 @@ class PublicOrgEventsNotifier extends StateNotifier<PublicOrgEventsState> {
 
   Future<void> refresh() => fetchEvents();
 
+  /// Records [status] (`accepted` / `declined`) for [talentId] on the event and
+  /// tells the organization with a push.
+  ///
+  /// Works on a freshly fetched copy of the event so a stale list can never
+  /// overwrite newer data, and does nothing — no second push — when the talent
+  /// already has that status.
+  Future<TalentResponseResult> respondToAssignment({
+    required dynamic eventId,
+    required int talentId,
+    required String status,
+  }) async {
+    final id = parseOrgEventId(eventId);
+    if (id == null || talentId <= 0) return TalentResponseResult.failed;
+    final normalized = status.trim().toLowerCase();
+
+    try {
+      final fetched = await OrgEventService.getAll(find: {'id': id});
+      final row = _extractSingle(_parseBody(fetched.body));
+      if (row == null) return TalentResponseResult.failed;
+      final current = Map<String, dynamic>.from(row);
+
+      if (talentResponseStatus(current['talent_details'], talentId) ==
+          normalized) {
+        return TalentResponseResult.unchanged;
+      }
+      final talents = applyTalentResponse(
+        current['talent_details'],
+        talentId,
+        normalized,
+        respondedAt: DateTime.now().toUtc().toIso8601String(),
+      );
+      if (talents == null) return TalentResponseResult.failed;
+
+      // The whole record is written back (minus its ids), like audition
+      // updates, so the result is the same whether the API merges or replaces.
+      final payload = Map<String, dynamic>.from(current)
+        ..remove('id')
+        ..remove('_id')
+        ..['talent_details'] = talents;
+      final res = await OrgEventService.update(eventId: id, payload: payload);
+      if (!_isSuccess(_parseBody(res.body))) return TalentResponseResult.failed;
+
+      final updatedEvent = OrgEventModel.fromJson(
+          <String, dynamic>{...current, 'talent_details': talents});
+      state = state.copyWith(
+        events: [
+          for (final e in state.events)
+            e.id == updatedEvent.id ? updatedEvent : e,
+        ],
+      );
+
+      final creatorId = int.tryParse('${current['creator_id']}');
+      if (creatorId != null && creatorId > 0) {
+        final entry = talents[_talentEntryIndex(talents, talentId)!] as Map;
+        final entryName = (entry['name'] ?? '').toString().trim();
+        final entryImage = (entry['profile_image'] ?? '').toString().trim();
+        unawaited(
+          OrgEventNotificationService.sendOrgEventTalentResponseToCreator(
+            creatorId: creatorId,
+            status: normalized,
+            talentName: entryName.isNotEmpty
+                ? entryName
+                : (HiveStorageService.getName() ?? '').trim(),
+            talentProductId: talentId,
+            eventId: id,
+            eventName: (updatedEvent.eventBasics?.title ?? '').trim(),
+            senderImage: entryImage.isNotEmpty
+                ? entryImage
+                : (HiveStorageService.getProfileImage() ?? '').trim(),
+          ),
+        );
+      }
+      return TalentResponseResult.saved;
+    } catch (_) {
+      return TalentResponseResult.failed;
+    }
+  }
+
   void _setError([String message = 'Something went wrong']) {
     state = state.copyWith(isLoading: false, error: message);
   }
@@ -110,7 +230,8 @@ class PublicOrgEventsNotifier extends StateNotifier<PublicOrgEventsState> {
     final dates = event.venueDetails?.eventDates ?? const <String>[];
     for (final raw in dates) {
       final parsed = DateTime.tryParse(raw.trim());
-      if (parsed != null) return DateTime(parsed.year, parsed.month, parsed.day);
+      if (parsed != null)
+        return DateTime(parsed.year, parsed.month, parsed.day);
     }
     return null;
   }

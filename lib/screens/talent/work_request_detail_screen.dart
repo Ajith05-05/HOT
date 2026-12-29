@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/order_model.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/notifications/notification_service.dart';
 import 'package:house_of_talent/services/order_services.dart';
+import 'package:house_of_talent/services/user_services.dart';
 import 'package:house_of_talent/screens/chat/chat_screen.dart';
 import 'package:house_of_talent/screens/chat/group_chat_options_screen.dart';
 import 'package:house_of_talent/screens/talent/talent_find_new_pr_screen.dart';
@@ -14,6 +18,8 @@ import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:house_of_talent/utils/app_size.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/services/map_service.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class WorkRequestDetailScreen extends StatefulWidget {
   final int orderId;
@@ -30,17 +36,48 @@ class WorkRequestDetailScreen extends StatefulWidget {
       _WorkRequestDetailScreenState();
 }
 
-class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
+class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen>
+    with WidgetsBindingObserver {
   Map<String, dynamic>? _orderData;
   bool _isLoading = true;
   bool _hasError = false;
   bool _isUpdatingStatus = false;
   bool _isRescheduling = false;
+  LatLng? _eventLocationCoordinates;
+  bool _isLoadingEventMap = false;
+  List<Map<String, dynamic>> _assignedPrProfiles = [];
+  bool _isLoadingPrs = false;
+  StreamSubscription<int>? _orderRefreshSub;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _fetchOrderDetails();
+    _orderRefreshSub =
+        PushNotificationService.orderRefreshStream.listen((affectedId) {
+      if (!mounted) return;
+      final currentEventId =
+          int.tryParse(_orderData?['event_id']?.toString() ?? '');
+      if (affectedId == widget.orderId ||
+          (currentEventId != null && affectedId == currentEventId)) {
+        _fetchOrderDetails(showLoader: false);
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _fetchOrderDetails(showLoader: false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _orderRefreshSub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> _fetchOrderDetails({bool showLoader = true}) async {
@@ -61,11 +98,16 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
       if (data['success'] == 1 && data['result']?['data'] != null) {
         final List<dynamic> orders = data['result']['data'];
         if (orders.isNotEmpty) {
+          final order = Map<String, dynamic>.from(orders[0]);
           setState(() {
-            _orderData = Map<String, dynamic>.from(orders[0]);
+            _orderData = order;
             _isLoading = false;
             _hasError = false;
           });
+          await Future.wait([
+            _resolveEventLocation(order),
+            _loadAssignedPrProfiles(order),
+          ]);
         } else {
           setState(() {
             _orderData = null;
@@ -91,6 +133,260 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
   }
 
   Future<void> refresh() => _fetchOrderDetails();
+
+  Future<void> _resolveEventLocation(Map<String, dynamic> order) async {
+    Map<String, dynamic>? location;
+    String address = '';
+
+    final topLevelLocation = order['event_location'];
+    if (topLevelLocation is Map) {
+      location = Map<String, dynamic>.from(topLevelLocation);
+    }
+
+    final forms = order['forms'];
+    if (forms is List && forms.isNotEmpty && forms.first is Map) {
+      final form = Map<String, dynamic>.from(forms.first as Map);
+      final formLocation = form['event_location'];
+      if (formLocation is Map) {
+        location ??= Map<String, dynamic>.from(formLocation);
+      }
+      address = (form['address'] ?? '').toString().trim();
+    }
+
+    location ??= <String, dynamic>{};
+    address = address.isNotEmpty
+        ? address
+        : [
+            location['address'],
+            location['city'],
+            location['state'],
+            location['zip'],
+          ]
+            .where((part) => part != null && part.toString().trim().isNotEmpty)
+            .join(', ');
+
+    final latitude = _parseCoordinate(location['latitude']);
+    final longitude = _parseCoordinate(location['longitude']);
+    if (latitude != null && longitude != null) {
+      if (mounted) {
+        setState(() => _eventLocationCoordinates = LatLng(latitude, longitude));
+      }
+      return;
+    }
+
+    if (address.isEmpty || !mounted) return;
+    setState(() => _isLoadingEventMap = true);
+    try {
+      final result = await MapService.geocodeAddress(address);
+      final geometry = result['geometry'];
+      final resultLocation = geometry is Map ? geometry['location'] : null;
+      if (resultLocation is Map) {
+        final resolvedLatitude = _parseCoordinate(resultLocation['lat']);
+        final resolvedLongitude = _parseCoordinate(resultLocation['lng']);
+        if (resolvedLatitude != null && resolvedLongitude != null && mounted) {
+          setState(() {
+            _eventLocationCoordinates =
+                LatLng(resolvedLatitude, resolvedLongitude);
+          });
+        }
+      }
+    } catch (_) {
+      // Keep the location text visible when geocoding is unavailable.
+    } finally {
+      if (mounted) setState(() => _isLoadingEventMap = false);
+    }
+  }
+
+  double? _parseCoordinate(dynamic value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '');
+  }
+
+  Future<void> _openEventLocationInMaps() async {
+    final coordinates = _eventLocationCoordinates;
+    if (coordinates == null) return;
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '${coordinates.latitude},${coordinates.longitude}',
+    });
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  Widget _buildEventLocationMap() {
+    if (_isLoadingEventMap) {
+      return Container(
+        height: 200,
+        decoration: BoxDecoration(
+          color: const Color(0xFF14141B),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withOpacity(0.06)),
+        ),
+        child: const Center(
+          child: CircularProgressIndicator(
+            color: Color(0xFFFE931E),
+            strokeWidth: 2,
+          ),
+        ),
+      );
+    }
+
+    final coordinates = _eventLocationCoordinates;
+    if (coordinates == null) return const SizedBox.shrink();
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.08), width: 1.0),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.3),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Stack(
+          children: [
+            SizedBox(
+              height: 200,
+              child: GoogleMap(
+                initialCameraPosition: CameraPosition(
+                  target: coordinates,
+                  zoom: 15,
+                ),
+                markers: {
+                  Marker(
+                    markerId: const MarkerId('event-location'),
+                    position: coordinates,
+                    onTap: _openEventLocationInMaps,
+                  ),
+                },
+                zoomControlsEnabled: false,
+                myLocationButtonEnabled: false,
+                onTap: (_) => _openEventLocationInMaps(),
+              ),
+            ),
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: GestureDetector(
+                onTap: _openEventLocationInMaps,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1B1B24).withOpacity(0.92),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.12),
+                      width: 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.4),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.navigation_rounded,
+                        color: Color(0xFFFE931E),
+                        size: 13,
+                      ),
+                      SizedBox(width: 5),
+                      Text(
+                        'Open Maps',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _navigateToChat() {
+    if (_orderData == null) return;
+    final customerName =
+        (_orderData!['customer_name'] ?? 'Customer').toString();
+
+    // Check if this order is 2-way communication (created by PR where customer is the PR)
+    final customerId = _orderData!['customer_id'];
+    final prId = _orderData!['publicrelation_id'];
+    final forms = _orderData!['forms'];
+    final formMap = (forms is List && forms.isNotEmpty && forms.first is Map)
+        ? Map<String, dynamic>.from(forms.first as Map)
+        : (forms is Map ? Map<String, dynamic>.from(forms) : null);
+    final bool isTwoWayPrOrder = (customerId != null &&
+            prId != null &&
+            customerId.toString() == prId.toString()) ||
+        formMap?['created_by_pr'] == true ||
+        formMap?['is_two_way_communication'] == true;
+
+    if (!isTwoWayPrOrder && _hasAcceptedPr()) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => GroupChatOptionsScreen(
+            orderData: _orderData!,
+            userType: 'talent',
+          ),
+        ),
+      ).then((_) => _fetchOrderDetails());
+    } else {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ChatScreen(
+            orderId: _orderData!['id'] as int,
+            contactName: customerName,
+            isPrivateChat: false,
+            contactImage: _orderData!['customer_profile_image'] as String?,
+            orderData: _orderData ?? {},
+            senderType: 'talent',
+            chatType: 'customer_talent',
+          ),
+        ),
+      ).then((_) => _fetchOrderDetails());
+    }
+  }
+
+  Color _getStatusColor(String systemLabel) {
+    switch (systemLabel.toLowerCase().trim()) {
+      case 'requested':
+        return const Color(0xFFFE931E);
+      case 'interested':
+        return const Color(0xFF00B4D8);
+      case 'payment requested':
+        return const Color(0xFFFFB703);
+      case 'confirmed':
+        return const Color(0xFF00D26A);
+      case 'event day':
+        return const Color(0xFFFF5E00);
+      case 'event completed':
+        return const Color(0xFF10B981);
+      case 'not interested':
+      case 'rejected':
+      case 'cancelled':
+        return const Color(0xFF8E8E93);
+      default:
+        return const Color(0xFFFE931E);
+    }
+  }
 
   bool _shouldShowChat() {
     if (_orderData == null) return false;
@@ -149,23 +445,212 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
     await _fetchOrderDetails(showLoader: false);
   }
 
+  bool _isTalentInPrMyTalents(
+    Map<String, dynamic> prUser,
+    int? talentProductId,
+  ) {
+    if (talentProductId == null || talentProductId <= 0) return false;
+    final myTalents = prUser['my_talents'];
+    if (myTalents is List) {
+      return myTalents.any((item) {
+        if (item is int) return item == talentProductId;
+        if (item is Map) {
+          return item['talent_id']?.toString() == talentProductId.toString();
+        }
+        return item?.toString() == talentProductId.toString();
+      });
+    }
+    return false;
+  }
+
+  Future<void> _loadAssignedPrProfiles(Map<String, dynamic> order) async {
+    final businessType =
+        (HiveStorageService.getBusinessType() ?? '').toLowerCase().trim();
+    if (businessType != 'talent') return;
+
+    if (mounted) {
+      setState(() => _isLoadingPrs = true);
+    }
+
+    try {
+      final prDetailsValue = order['pr_details'];
+      final List<dynamic> prDetails = prDetailsValue is List
+          ? prDetailsValue
+          : prDetailsValue is Map
+              ? [prDetailsValue]
+              : const [];
+
+      // Collect order-level active PR statuses (accepted / requested / pending)
+      final Map<int, String> orderPrStatuses = {};
+      for (final entry in prDetails) {
+        if (entry is! Map) continue;
+        final id = int.tryParse(entry['id']?.toString() ?? '') ?? 0;
+        final status = (entry['status'] ?? '').toString().toLowerCase().trim();
+        if (id > 0 &&
+            (status == 'accept' ||
+                status == 'accepted' ||
+                status == 'requested' ||
+                status == 'pending')) {
+          orderPrStatuses[id] = status;
+        }
+      }
+
+      final legacyPrId =
+          int.tryParse(order['publicrelation_id']?.toString() ?? '') ?? 0;
+      if (legacyPrId > 0 && !orderPrStatuses.containsKey(legacyPrId)) {
+        orderPrStatuses[legacyPrId] = 'assigned';
+      }
+
+      final talentProductId = HiveStorageService.getProductId() ??
+          int.tryParse(order['talent_id']?.toString() ?? '');
+
+      final response = await UserServices.getAllPrUsers();
+      final decoded = jsonDecode(response.body);
+      final List<Map<String, dynamic>> allPrs =
+          (decoded['success'] == 1 && decoded['result']?['data'] is List)
+              ? List<Map<String, dynamic>>.from(decoded['result']['data'])
+              : <Map<String, dynamic>>[];
+
+      final List<Map<String, dynamic>> resolved = [];
+      final Set<int> addedIds = {};
+
+      for (final prUser in allPrs) {
+        final prId = int.tryParse(
+              (prUser['publicrelation_id'] ?? prUser['id']).toString(),
+            ) ??
+            0;
+        final rawId = int.tryParse(prUser['id']?.toString() ?? '') ?? 0;
+
+        String? orderStatus;
+        if (prId > 0 && orderPrStatuses.containsKey(prId)) {
+          orderStatus = orderPrStatuses[prId];
+        } else if (rawId > 0 && orderPrStatuses.containsKey(rawId)) {
+          orderStatus = orderPrStatuses[rawId];
+        }
+
+        final isAssignedTalentPr =
+            _isTalentInPrMyTalents(prUser, talentProductId);
+
+        if (orderStatus != null || isAssignedTalentPr) {
+          final uniqueId = prId > 0 ? prId : rawId;
+          if (uniqueId > 0 && addedIds.contains(uniqueId)) continue;
+          if (uniqueId > 0) addedIds.add(uniqueId);
+
+          final rawCategories =
+              prUser['pr_event_categories'] as List<dynamic>? ?? const [];
+          final categories = rawCategories
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+
+          final bool isPending =
+              orderStatus == 'requested' || orderStatus == 'pending';
+          final String statusLabel = isPending ? 'Requested' : 'PR Assigned';
+
+          resolved.add({
+            'id': uniqueId,
+            'name': (prUser['name'] ?? 'PR Manager').toString().trim(),
+            'profile_image':
+                (prUser['profile_image'] ?? '').toString().trim(),
+            'phone_number': (prUser['phone_number'] ?? '').toString().trim(),
+            'subtitle': categories.isNotEmpty
+                ? categories.join(' • ')
+                : 'Public Relations Manager',
+            'statusLabel': statusLabel,
+            'isPending': isPending,
+          });
+        }
+      }
+
+      // Fallback if an order-assigned PR id was not returned in getAllPrUsers
+      for (final entry in orderPrStatuses.entries) {
+        if (!addedIds.contains(entry.key)) {
+          final bool isPending =
+              entry.value == 'requested' || entry.value == 'pending';
+          resolved.add({
+            'id': entry.key,
+            'name': 'PR Manager',
+            'profile_image': '',
+            'phone_number': '',
+            'subtitle': 'Public Relations Manager',
+            'statusLabel': isPending ? 'Requested' : 'PR Assigned',
+            'isPending': isPending,
+          });
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _assignedPrProfiles = resolved;
+        _isLoadingPrs = false;
+      });
+    } catch (e) {
+      debugPrint('Error loading assigned PR profiles: $e');
+      if (!mounted) return;
+      setState(() => _isLoadingPrs = false);
+    }
+  }
+
+  bool _shouldShowPrSection() {
+    if (_orderData == null) return false;
+    if ((HiveStorageService.getBusinessType() ?? '').toLowerCase().trim() !=
+        'talent') {
+      return false;
+    }
+    return _shouldShowFindPR() || _assignedPrProfiles.isNotEmpty || _isLoadingPrs;
+  }
+
   bool _shouldShowFindPR() {
     if (_orderData == null) return false;
 
     if (HiveStorageService.getBusinessType() != 'talent') return false;
 
     final systemLabel = _orderData!['system_label'] as String? ?? 'Requested';
-    final prAssigned = _orderData?['publicrelation_id'];
+    final prDetailsValue = _orderData!['pr_details'];
+    final List<dynamic> prDetails = prDetailsValue is List
+        ? prDetailsValue
+        : prDetailsValue is Map
+            ? [prDetailsValue]
+            : const [];
+    final hasAcceptedPr = prDetails.any((entry) {
+      if (entry is! Map) return false;
+      final status = (entry['status'] ?? '').toString().toLowerCase().trim();
+      return status == 'accept' || status == 'accepted';
+    });
 
     final lower = systemLabel.toLowerCase();
 
     if (lower == 'not interested' ||
         lower == 'event completed' ||
-        (prAssigned != null && prAssigned.toString().isNotEmpty)) {
+        hasAcceptedPr) {
       return false;
     }
 
+    // Keep legacy orders without pr_details from offering another PR.
+    if (prDetails.isEmpty) {
+      final prAssigned = _orderData?['publicrelation_id'];
+      final prAssignedId = int.tryParse(prAssigned?.toString() ?? '') ?? 0;
+      if (prAssignedId > 0) {
+        return false;
+      }
+    }
+
     return true;
+  }
+
+  bool _hasAcceptedPr() {
+    if (_orderData == null) return false;
+    final value = _orderData!['pr_details'];
+    final details = value is List
+        ? value
+        : value is Map
+            ? [value]
+            : const [];
+    return details.any((entry) {
+      if (entry is! Map) return false;
+      final status = (entry['status'] ?? '').toString().toLowerCase().trim();
+      return status == 'accept' || status == 'accepted';
+    });
   }
 
   DateTime _dateOnly(DateTime date) =>
@@ -214,6 +699,9 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
 
   bool _canShowRescheduleButton() {
     if (_orderData == null) return false;
+    final systemLabel =
+        (_orderData!['system_label'] as String? ?? '').toLowerCase().trim();
+    if (systemLabel != 'interested') return false;
     if (EventDateUtils.hasOrderEventEnded(_orderData!)) return false;
 
     if (!_orderData!.containsKey('rescheduled_event') &&
@@ -336,6 +824,7 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
             builder: (BuildContext context) {
               final size = MediaQuery.of(context).size;
               final screenWidth = size.width;
+              final isTablet = screenWidth > 600;
 
               return AlertDialog(
                 backgroundColor: const Color(0xFF2A2A2A),
@@ -366,7 +855,7 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
                       'Cancel',
                       style: TextStyle(
                         color: Colors.grey[400],
-                        fontSize: screenWidth * 0.04,
+                        fontSize: isTablet ? 15.0 : screenWidth * 0.04,
                       ),
                       textScaler: const TextScaler.linear(1.0),
                     ),
@@ -384,7 +873,7 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
                       'Yes',
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: screenWidth * 0.04,
+                        fontSize: isTablet ? 15.0 : screenWidth * 0.04,
                         fontWeight: FontWeight.bold,
                       ),
                       textScaler: const TextScaler.linear(1.0),
@@ -491,6 +980,55 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
               "⚠️ Unable to send customer status notification: customer_id/order_id missing.");
         }
 
+        // Also notify assigned PR so PRWorkDetailScreen updates live and unlocks Talent chat
+        if (parsedOrderId != null) {
+          final prDetailsVal = _orderData!['pr_details'];
+          final List<dynamic> prList = prDetailsVal is List
+              ? prDetailsVal
+              : prDetailsVal is Map
+                  ? [prDetailsVal]
+                  : const [];
+          final Set<int> prIdsToNotify = {};
+          for (final entry in prList) {
+            if (entry is! Map) continue;
+            final status =
+                (entry['status'] ?? '').toString().toLowerCase().trim();
+            final id = int.tryParse(entry['id']?.toString() ?? '');
+            if (id != null &&
+                id > 0 &&
+                (status == 'accept' ||
+                    status == 'accepted' ||
+                    status == 'requested' ||
+                    status == 'pending')) {
+              prIdsToNotify.add(id);
+            }
+          }
+          final legacyPr = int.tryParse(
+              _orderData!['publicrelation_id']?.toString() ?? '');
+          if (legacyPr != null && legacyPr > 0) {
+            prIdsToNotify.add(legacyPr);
+          }
+          final senderName = ((_orderData!['talent_name'] ??
+                      _orderData!['name'] ??
+                      HiveStorageService.getName() ??
+                      'Talent')
+                  .toString())
+              .trim();
+          final senderImage =
+              (_orderData!['talent_profile_image']?.toString() ?? '').trim();
+          for (final prId in prIdsToNotify) {
+            await EventNotificationService.sendOrderStatusNotificationToPR(
+              prId: prId,
+              orderId: parsedOrderId,
+              eventId: parsedEventId,
+              eventName: eventNameForNotification,
+              isAccepted: isAccept,
+              senderName: senderName,
+              senderImage: senderImage,
+            );
+          }
+        }
+
         // Refresh order data from API
         await _fetchOrderDetails();
 
@@ -553,13 +1091,15 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     final screenWidth = size.width;
-    final screenHeight = size.height;
+    final isTablet = screenWidth > 600;
+    const contentMaxWidth = 720.0;
 
     // Show loading indicator
     if (_isLoading) {
       return Scaffold(
+        backgroundColor: const Color(0xFF131313),
         body: Container(
-          decoration: BoxDecoration(
+          decoration: const BoxDecoration(
             gradient: AppColors.screenScaffoldGradient,
           ),
           child: const Center(
@@ -572,30 +1112,60 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
     // Show error state
     if (_hasError || _orderData == null) {
       return Scaffold(
+        backgroundColor: const Color(0xFF131313),
         body: Container(
-          decoration: BoxDecoration(
+          decoration: const BoxDecoration(
             gradient: AppColors.screenScaffoldGradient,
           ),
           child: SafeArea(
             child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    'Error loading order details',
-                    style: TextStyle(
-                      color: Colors.grey[400],
-                      fontSize: screenWidth * 0.04,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFF1B1B24),
+                        border: Border.all(
+                          color: Colors.white.withOpacity(0.08),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.error_outline_rounded,
+                        color: Color(0xFFFE931E),
+                        size: 32,
+                      ),
                     ),
-                    textScaler: const TextScaler.linear(1.0),
-                  ),
-                  SizedBox(height: screenHeight * 0.02),
-                  GradientButton(
-                    onPressed: _fetchOrderDetails,
-                    borderRadius: 20,
-                    child: const Text('Retry'),
-                  ),
-                ],
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Error loading event details',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Please check your connection and try again',
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.5),
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    GradientButton(
+                      onPressed: _fetchOrderDetails,
+                      borderRadius: 16,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -613,6 +1183,9 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
     final eventDate = _orderData!['event_date'] ?? '';
     final customerProfileImage =
         (_orderData!['customer_profile_image'] as String?)?.trim();
+    final systemLabel =
+        (_orderData!['system_label'] as String? ?? 'Requested').trim();
+    final statusColor = _getStatusColor(systemLabel);
 
     // Get details from forms
     String eventTime = '';
@@ -639,18 +1212,18 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
     try {
       final date = DateTime.parse(eventDate);
       const months = [
-        'January',
-        'February',
-        'March',
-        'April',
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
         'May',
-        'June',
-        'July',
-        'August',
-        'September',
-        'October',
-        'November',
-        'December',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
       ];
       formattedDate = '${months[date.month - 1]} ${date.day}, ${date.year}';
     } catch (e) {
@@ -658,661 +1231,1359 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
     }
 
     return Scaffold(
-      extendBodyBehindAppBar: true,
+      backgroundColor: const Color(0xFF131313),
       appBar: AppBar(
-        toolbarHeight:
-            kToolbarHeight + MediaQuery.of(context).padding.top * 0.3,
-        elevation: 0,
         backgroundColor: Colors.transparent,
-        leadingWidth: screenWidth * 0.18,
+        elevation: 0,
+        centerTitle: true,
         leading: Center(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => Navigator.pop(context),
             child: Container(
-              padding: EdgeInsets.all(screenWidth * 0.03),
+              width: 40,
+              height: 40,
               decoration: BoxDecoration(
-                color: const Color(0xFF1B1B1D),
-                borderRadius: BorderRadius.circular(12.r),
+                color: const Color(0xFF1B1B24),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: Colors.white.withOpacity(0.08),
+                  width: 1.0,
+                ),
               ),
-              child: Icon(
-                Icons.chevron_left,
-                color: Color(0xFFE8E8E8),
-                size: 27.r,
+              child: const Icon(
+                Icons.chevron_left_rounded,
+                color: Colors.white,
+                size: 24,
               ),
             ),
           ),
         ),
+        title: const Text(
+          'EVENT DETAILS',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.5,
+          ),
+        ),
         actions: [
-          // Padding(
-          //   padding: const EdgeInsets.only(right: 16.0),
-          //   child: Container(
-          //     padding: EdgeInsets.all(screenWidth * 0.025),
-          //     decoration: BoxDecoration(
-          //       color: Colors.grey[800],
-          //       borderRadius: BorderRadius.circular(10),
-          //     ),
-          //     child: Icon(
-          //       Icons.more_vert,
-          //       color: Colors.white,
-          //       size: screenWidth * 0.06,
-          //     ),
-          //   ),
-          // ),
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1B1B24),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.white.withOpacity(0.08),
+                    width: 1.0,
+                  ),
+                ),
+                child: Text(
+                  '#${widget.orderId}',
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.7),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
       body: Container(
-        decoration: BoxDecoration(
+        decoration: const BoxDecoration(
           gradient: AppColors.screenScaffoldGradient,
         ),
         child: SafeArea(
-          child: Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.only(
-                      left: screenWidth * 0.04,
-                      right: screenWidth * 0.04,
-                      top: screenHeight * 0.01,
-                      bottom: screenHeight * 0.04),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Customer Info Card
-                      Container(
-                        padding: EdgeInsets.all(screenWidth * 0.04),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF242424),
-                          borderRadius: BorderRadius.circular(20.r),
-                        ),
-                        child: Row(
-                          children: [
-                            ProfileImageWidget(
-                              imageUrl: (customerProfileImage != null &&
-                                      customerProfileImage.isNotEmpty)
-                                  ? customerProfileImage
-                                  : null,
-                              size: screenWidth * 0.15,
-                              backgroundColor: Colors.grey[800],
-                              placeholderIcon: Icons.person,
-                              placeholderIconColor: Colors.grey[600],
-                            ),
-                            SizedBox(width: screenWidth * 0.03),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    eventName,
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: screenWidth * 0.05,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    textScaler: const TextScaler.linear(1.0),
-                                  ),
-                                  SizedBox(height: screenHeight * 0.005),
-                                  Text(
-                                    eventCategoryName,
-                                    style: TextStyle(
-                                      color: Colors.grey[400],
-                                      fontSize: screenWidth * 0.03,
-                                    ),
-                                    textScaler: const TextScaler.linear(1.0),
-                                  ),
-                                  // SizedBox(height: screenHeight * 0.005),
-                                  // Text(
-                                  //   formattedDate,
-                                  //   style: TextStyle(
-                                  //     color: Colors.grey[400],
-                                  //     fontSize: screenWidth * 0.035,
-                                  //   ),
-                                  //   textScaler: const TextScaler.linear(1.0),
-                                  // ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+          top: false,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: isTablet ? contentMaxWidth : double.infinity,
+              ),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isTablet ? 24.0 : screenWidth * 0.045,
+                        vertical: 12.0,
                       ),
-
-                      SizedBox(height: screenHeight * 0.01),
-
-                      // Event Details Card
-                      Container(
-                        padding: EdgeInsets.all(screenWidth * 0.04),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF242424),
-                          borderRadius: BorderRadius.circular(20.r),
-                        ),
-                        child: Column(
-                          children: [
-                            // _buildDetailRow('Event Type', eventCategoryName,
-                            //     screenWidth, true),
-                            // _buildDivider(),
-                            _buildDetailRow('Date', formattedDate, screenWidth),
-                            // _buildDivider(),
-                            _buildDetailRow(
-                                'Time',
-                                eventTime.isNotEmpty
-                                    ? eventTime
-                                    : 'No specific time slot',
-                                screenWidth),
-                            // _buildDivider(),
-                            _buildDetailRow(
-                                'Location',
-                                eventLocation.isNotEmpty
-                                    ? eventLocation
-                                    : 'No location available',
-                                screenWidth),
-                            SizedBox(height: screenHeight * 0.01),
-                            _buildDivider(),
-                            SizedBox(height: screenHeight * 0.015),
-                            // About Event
-                            Align(
-                              alignment: AlignmentGeometry.centerLeft,
-                              child: Text(
-                                'About the event',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: screenWidth * 0.038,
-                                ),
-                                textScaler: const TextScaler.linear(1.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // 1. Hero Event & Customer Header Card
+                          Container(
+                            padding: EdgeInsets.all(isTablet ? 22.0 : 18.0),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1B1B24),
+                              borderRadius: BorderRadius.circular(22),
+                              border: Border.all(
+                                color: Colors.white.withOpacity(0.08),
+                                width: 1.0,
                               ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.35),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                             ),
-                            SizedBox(height: screenHeight * 0.01),
-                            Align(
-                              alignment: AlignmentGeometry.centerLeft,
-                              child: Text(
-                                aboutEvent.isNotEmpty
-                                    ? aboutEvent
-                                    : "No description available",
-                                style: TextStyle(
-                                  color: Colors.grey[500],
-                                  fontSize: screenWidth * 0.038,
-                                  height: 1.5,
-                                ),
-                                textScaler: const TextScaler.linear(1.0),
-                              ),
-                            ),
-                            //   _buildDetailRow('Payment', payment, screenWidth),
-                          ],
-                        ),
-                      ),
-
-                      SizedBox(height: screenHeight * 0.01),
-                      if (eventNotesForTalent.isNotEmpty) ...[
-                        Container(
-                          padding: EdgeInsets.all(screenWidth * 0.04),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF242424),
-                            borderRadius: BorderRadius.circular(20.r),
-                          ),
-                          child: Column(
-                            children: [
-                              Align(
-                                alignment: AlignmentGeometry.centerLeft,
-                                child: Text(
-                                  'Note from the customer',
-                                  style: TextStyle(
-                                    color: Color(0xffFFCC00),
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: screenWidth * 0.038,
-                                  ),
-                                  textScaler: const TextScaler.linear(1.0),
-                                ),
-                              ),
-                              SizedBox(height: screenHeight * 0.01),
-                              Align(
-                                alignment: AlignmentGeometry.centerLeft,
-                                child: Text(
-                                  eventNotesForTalent,
-                                  style: TextStyle(
-                                    color: Colors.grey[500],
-                                    fontSize: screenWidth * 0.038,
-                                    height: 1.5,
-                                  ),
-                                  textScaler: const TextScaler.linear(1.0),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        SizedBox(height: screenHeight * 0.01),
-                      ],
-
-                      if (_canShowRescheduleButton()) ...[
-                        SizedBox(
-                          width: double.infinity,
-                          height: screenHeight * 0.065,
-                          child: Material(
-                            color: const Color(0xFF2A2A2A),
-                            borderRadius: BorderRadius.circular(30.r),
-                            child: InkWell(
-                              onTap: _isRescheduling
-                                  ? null
-                                  : _openReschedulePicker,
-                              borderRadius: BorderRadius.circular(30.r),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (_isRescheduling)
-                                    SizedBox(
-                                      width: 20.w,
-                                      height: 20.h,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 4.5),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.06),
+                                        borderRadius:
+                                            BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: Colors.white.withOpacity(0.10),
+                                          width: 1.0,
+                                        ),
                                       ),
-                                    )
-                                  else
-                                    const Icon(Icons.calendar_today,
-                                        color: Colors.white),
-                                  SizedBox(width: 8.w),
-                                  Text(
-                                    'Reschedule',
-                                    style: TextStyle(
-                                      fontSize: screenWidth * 0.042,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.celebration_outlined,
+                                            color: Color(0xFFFE931E),
+                                            size: 13,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          ConstrainedBox(
+                                            constraints: BoxConstraints(
+                                                maxWidth: screenWidth * 0.42),
+                                            child: Text(
+                                              eventCategoryName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 11,
+                                                letterSpacing: 0.2,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 9, vertical: 4.5),
+                                      decoration: BoxDecoration(
+                                        color: statusColor.withOpacity(0.12),
+                                        borderRadius:
+                                            BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: statusColor.withOpacity(0.28),
+                                          width: 1.0,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: statusColor,
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: statusColor
+                                                      .withOpacity(0.6),
+                                                  blurRadius: 4,
+                                                  spreadRadius: 1,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            systemLabel,
+                                            style: TextStyle(
+                                              color: statusColor,
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 11,
+                                              letterSpacing: 0.2,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                Text(
+                                  eventName,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: isTablet ? 24.0 : 20.0,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.3,
+                                    height: 1.25,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                Container(
+                                  height: 1,
+                                  color: Colors.white.withOpacity(0.06),
+                                ),
+                                const SizedBox(height: 14),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF14141B),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: Colors.white.withOpacity(0.05),
+                                      width: 1.0,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        SizedBox(height: screenHeight * 0.012),
-                      ],
-
-                      if (_canReviewCustomer()) ...[
-                        SizedBox(
-                          height: screenHeight * 0.065,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                child: GradientButton(
-                                  height: screenHeight * 0.065,
-                                  onPressed: () => _openReviewCustomer(),
-                                  borderRadius: 22,
                                   child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Icon(Icons.star,
-                                          color: Colors.white),
-                                      SizedBox(width: 8.w),
-                                      Flexible(
-                                        child: Text(
-                                          'Review Customer',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: screenWidth * 0.034,
-                                            fontWeight: FontWeight.bold,
-
-                          color: Colors.white,    ),
+                                      ProfileImageWidget(
+                                        imageUrl:
+                                            (customerProfileImage != null &&
+                                                    customerProfileImage
+                                                        .isNotEmpty)
+                                                ? customerProfileImage
+                                                : null,
+                                        size: 46,
+                                        autoTabletAdapt: false,
+                                        borderColor: const Color(0xFFFE931E)
+                                            .withOpacity(0.4),
+                                        borderWidth: 1.5,
+                                        placeholderIcon: Icons.person_rounded,
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'BOOKED BY',
+                                              style: TextStyle(
+                                                color: Colors.white
+                                                    .withOpacity(0.38),
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                                letterSpacing: 0.5,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              customerName,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            if (customerNumber.isNotEmpty) ...[
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                customerNumber,
+                                                style: TextStyle(
+                                                  color: Colors.white
+                                                      .withOpacity(0.5),
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 14),
+
+                          // 2. Schedule & Location Card
+                          Container(
+                            padding: EdgeInsets.all(isTablet ? 20.0 : 16.0),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1B1B24),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: Colors.white.withOpacity(0.08),
+                                width: 1.0,
                               ),
-                              if (!_hasTalentReviewedEvent()) ...[
-                                SizedBox(width: screenWidth * 0.025),
-                                Expanded(
-                                  child: Material(
-                                    color: const Color(0xFF2A2A2A),
-                                    borderRadius: BorderRadius.circular(30.r),
-                                    child: InkWell(
-                                      onTap: () => _openReviewCustomer(
-                                        scrollToPhoto: true,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.35),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 28,
+                                      height: 28,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFE931E)
+                                            .withOpacity(0.12),
+                                        borderRadius: BorderRadius.circular(8),
                                       ),
-                                      borderRadius: BorderRadius.circular(30.r),
-                                      child: Center(
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
+                                      child: const Icon(
+                                        Icons.schedule_rounded,
+                                        color: Color(0xFFFE931E),
+                                        size: 15,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    const Text(
+                                      'Schedule & Location',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.2,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 10),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF14141B),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                            color:
+                                                Colors.white.withOpacity(0.05),
+                                            width: 1.0,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
-                                            const Icon(
-                                              Icons
-                                                  .add_photo_alternate_outlined,
-                                              color: Colors.white,
-                                            ),
-                                            SizedBox(width: 8.w),
-                                            Flexible(
-                                              child: Text(
-                                                'Upload image',
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: screenWidth * 0.034,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Colors.white,
+                                            Row(
+                                              children: [
+                                                const Icon(
+                                                  Icons.calendar_month_rounded,
+                                                  color: Color(0xFFFE931E),
+                                                  size: 14,
                                                 ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  'DATE',
+                                                  style: TextStyle(
+                                                    color: Colors.white
+                                                        .withOpacity(0.38),
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    letterSpacing: 0.5,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              formattedDate,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
                                               ),
                                             ),
                                           ],
                                         ),
                                       ),
                                     ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 10),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF14141B),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                            color:
+                                                Colors.white.withOpacity(0.05),
+                                            width: 1.0,
+                                          ),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                const Icon(
+                                                  Icons.access_time_rounded,
+                                                  color: Color(0xFF00B4D8),
+                                                  size: 14,
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  'TIME',
+                                                  style: TextStyle(
+                                                    color: Colors.white
+                                                        .withOpacity(0.38),
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    letterSpacing: 0.5,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              eventTime.isNotEmpty
+                                                  ? eventTime
+                                                  : 'Flexible slot',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF14141B),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: Colors.white.withOpacity(0.05),
+                                      width: 1.0,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Container(
+                                        margin: const EdgeInsets.only(top: 2),
+                                        child: const Icon(
+                                          Icons.location_on_rounded,
+                                          color: Color(0xFFFF5E00),
+                                          size: 16,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'VENUE / LOCATION',
+                                              style: TextStyle(
+                                                color: Colors.white
+                                                    .withOpacity(0.38),
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                                letterSpacing: 0.5,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              eventLocation.isNotEmpty
+                                                  ? eventLocation
+                                                  : 'No location details provided',
+                                              style: TextStyle(
+                                                color: eventLocation.isNotEmpty
+                                                    ? Colors.white
+                                                    : Colors.white38,
+                                                fontSize: 13,
+                                                height: 1.35,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (_eventLocationCoordinates != null ||
+                                    _isLoadingEventMap) ...[
+                                  const SizedBox(height: 12),
+                                  _buildEventLocationMap(),
+                                ],
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 14),
+
+                          // 3. About Event Card
+                          Container(
+                            width: double.infinity,
+                            padding: EdgeInsets.all(isTablet ? 20.0 : 16.0),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1B1B24),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: Colors.white.withOpacity(0.08),
+                                width: 1.0,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.35),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 28,
+                                      height: 28,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.08),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Icon(
+                                        Icons.info_outline_rounded,
+                                        color: Colors.white70,
+                                        size: 15,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    const Text(
+                                      'About the Event',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.2,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  aboutEvent.isNotEmpty
+                                      ? aboutEvent
+                                      : "No description available",
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.72),
+                                    fontSize: isTablet ? 15.0 : 13.5,
+                                    height: 1.55,
                                   ),
                                 ),
                               ],
-                            ],
+                            ),
                           ),
-                        ),
-                        SizedBox(height: screenHeight * 0.02),
-                      ],
 
-                      // Chat Section - Only show if status is Interested or higher
-                      if (_shouldShowChat()) ...[
-                        Container(
-                          padding: EdgeInsets.all(screenWidth * 0.04),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF242424),
-                            borderRadius: BorderRadius.circular(20.r),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              GradientColorize(
-                                child: Text(
-                                  widget.chatNeed ? 'Chat' : 'Customer Name',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: screenWidth * 0.045,
-                                    fontWeight: FontWeight.bold,
+                          if (eventNotesForTalent.isNotEmpty) ...[
+                            const SizedBox(height: 14),
+                            // 4. Note from Customer Card
+                            Container(
+                              width: double.infinity,
+                              padding: EdgeInsets.all(isTablet ? 20.0 : 16.0),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF261D12),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: const Color(0xFFFE931E)
+                                      .withOpacity(0.35),
+                                  width: 1.0,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.35),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 6),
                                   ),
-                                  textScaler: const TextScaler.linear(1.0),
+                                ],
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 28,
+                                        height: 28,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFE931E)
+                                              .withOpacity(0.18),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: const Icon(
+                                          Icons.sticky_note_2_outlined,
+                                          color: Color(0xFFFE931E),
+                                          size: 15,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      const Text(
+                                        'Note from Customer',
+                                        style: TextStyle(
+                                          color: Color(0xFFFE931E),
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14.5,
+                                          letterSpacing: 0.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    eventNotesForTalent,
+                                    style: TextStyle(
+                                      color: Colors.white.withOpacity(0.85),
+                                      fontSize: isTablet ? 15.0 : 13.5,
+                                      height: 1.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+
+                          if (_canShowRescheduleButton()) ...[
+                            const SizedBox(height: 14),
+                            Container(
+                              width: double.infinity,
+                              height: 50,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1B1B24),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: const Color(0xFFFE931E)
+                                      .withOpacity(0.35),
+                                  width: 1.0,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.25),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  onTap: _isRescheduling
+                                      ? null
+                                      : _openReschedulePicker,
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Center(
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (_isRescheduling)
+                                          const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Color(0xFFFE931E),
+                                            ),
+                                          )
+                                        else
+                                          const Icon(
+                                            Icons.calendar_today_rounded,
+                                            color: Color(0xFFFE931E),
+                                            size: 18,
+                                          ),
+                                        const SizedBox(width: 8),
+                                        const Text(
+                                          'Reschedule Event',
+                                          style: TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                            letterSpacing: 0.2,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
-                              SizedBox(height: screenHeight * 0.015),
-                              Row(
+                            ),
+                          ],
+
+                          if (_canReviewCustomer()) ...[
+                            const SizedBox(height: 14),
+                            SizedBox(
+                              height: 50,
+                              child: Row(
                                 children: [
+                                  Expanded(
+                                    child: GradientButton(
+                                      height: 50,
+                                      onPressed: () => _openReviewCustomer(),
+                                      borderRadius: 16,
+                                      child: const Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.star_rounded,
+                                              color: Colors.white, size: 20),
+                                          SizedBox(width: 8),
+                                          Flexible(
+                                            child: Text(
+                                              'Review Customer',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (!_hasTalentReviewedEvent()) ...[
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Container(
+                                        height: 50,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF1B1B24),
+                                          borderRadius:
+                                              BorderRadius.circular(16),
+                                          border: Border.all(
+                                            color:
+                                                Colors.white.withOpacity(0.12),
+                                            width: 1.0,
+                                          ),
+                                        ),
+                                        child: Material(
+                                          color: Colors.transparent,
+                                          child: InkWell(
+                                            onTap: () => _openReviewCustomer(
+                                                scrollToPhoto: true),
+                                            borderRadius:
+                                                BorderRadius.circular(16),
+                                            child: const Center(
+                                              child: Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  Icon(
+                                                    Icons
+                                                        .add_photo_alternate_outlined,
+                                                    color: Colors.white,
+                                                    size: 18,
+                                                  ),
+                                                  SizedBox(width: 8),
+                                                  Flexible(
+                                                    child: Text(
+                                                      'Upload photo',
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+
+                          if (_shouldShowChat()) ...[
+                            const SizedBox(height: 14),
+                            // Chat Section
+                            Container(
+                              padding: EdgeInsets.all(isTablet ? 20.0 : 16.0),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1B1B24),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.08),
+                                  width: 1.0,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.35),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF00B4D8)
+                                          .withOpacity(0.12),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: const Icon(
+                                      Icons.chat_bubble_outline_rounded,
+                                      color: Color(0xFF00B4D8),
+                                      size: 22,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
+                                          widget.chatNeed
+                                              ? 'Chat with Customer'
+                                              : 'Customer Name',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
                                           customerName,
                                           style: TextStyle(
-                                            color: Colors.grey[400],
-                                            fontSize: screenWidth * 0.04,
+                                            color:
+                                                Colors.white.withOpacity(0.6),
+                                            fontSize: 13,
                                           ),
-                                          textScaler:
-                                              const TextScaler.linear(1.0),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                        // if (customerNumber.isNotEmpty)
-                                        //   Text(
-                                        //     customerNumber,
-                                        //     style: TextStyle(
-                                        //       color: Colors.grey[500],
-                                        //       fontSize: screenWidth * 0.035,
-                                        //     ),
-                                        //     textScaler:
-                                        //         const TextScaler.linear(1.0),
-                                        //   ),
                                       ],
                                     ),
                                   ),
-                                  widget.chatNeed
-                                      ? GradientButton(
-                                          onPressed: () {
-                                            if (_orderData == null) return;
-
-                                            // Check if PR is assigned
-                                            final prId = _orderData![
-                                                'publicrelation_id'];
-
-                                            if (prId != null && prId != 0) {
-                                              // PR is assigned, show group chat options
-                                              Navigator.push(
-                                                context,
-                                                MaterialPageRoute(
-                                                  builder: (context) =>
-                                                      GroupChatOptionsScreen(
-                                                    orderData: _orderData!,
-                                                    userType: 'talent',
-                                                  ),
-                                                ),
-                                              ).then(
-                                                  (_) => _fetchOrderDetails());
-                                            } else {
-                                              // No PR, go directly to individual chat
-                                              Navigator.push(
-                                                context,
-                                                MaterialPageRoute(
-                                                  builder: (context) =>
-                                                      ChatScreen(
-                                                    orderId: _orderData!['id']
-                                                        as int,
-                                                    contactName: customerName,
-                                                    isPrivateChat: false,
-                                                    contactImage: null,
-                                                    orderData: _orderData ?? {},
-                                                    senderType: 'talent',
-                                                  ),
-                                                ),
-                                              ).then(
-                                                  (_) => _fetchOrderDetails());
-                                            }
-                                          },
-                                          borderRadius: 25,
-                                          padding: EdgeInsets.symmetric(
-                                            horizontal: screenWidth * 0.05,
-                                            vertical: screenHeight * 0.015,
+                                  if (widget.chatNeed)
+                                    GradientButton(
+                                      onPressed: _navigateToChat,
+                                      borderRadius: 20,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16, vertical: 10),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.send_rounded,
+                                              color: Colors.white, size: 14),
+                                          SizedBox(width: 6),
+                                          Text(
+                                            'Open Chat',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                           ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(
-                                                Icons.chat_bubble_outline,
-                                                color: Colors.white,
-                                              ),
-                                              SizedBox(width: 8.w),
-                                              Text(
-                                                'Chat',
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: screenWidth * 0.04,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                                textScaler:
-                                                    const TextScaler.linear(
-                                                        1.0),
-                                              ),
-                                            ],
-                                          ),
-                                        )
-                                      : SizedBox.shrink()
+                                        ],
+                                      ),
+                                    ),
                                 ],
                               ),
-                            ],
-                          ),
-                        ),
-
-                        SizedBox(height: screenHeight * 0.01),
-
-                        // Find New PR Section - Only show if status is Interested
-                        if (_shouldShowFindPR()) ...[
-                          Container(
-                            padding: EdgeInsets.all(screenWidth * 0.04),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF242424),
-                              borderRadius: BorderRadius.circular(20.r),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                GradientColorize(
-                                  child: Text(
-                                    'Public Relations',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: screenWidth * 0.045,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    textScaler: const TextScaler.linear(1.0),
-                                  ),
-                                ),
-                                SizedBox(height: screenHeight * 0.015),
-                                Text(
-                                  'Find a PR to manage this event for you',
-                                  style: TextStyle(
-                                    color: Colors.grey[400],
-                                    fontSize: screenWidth * 0.035,
-                                  ),
-                                  textScaler: const TextScaler.linear(1.0),
-                                ),
-                                SizedBox(height: screenHeight * 0.015),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: GradientButton(
-                                    onPressed: () {
-                                      if (_orderData == null) return;
+                          ],
 
-                                      // Convert orderData to OrderModel
-                                      final orderModel =
-                                          OrderModel.fromJson(_orderData!);
-
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (context) =>
-                                              TalentFindNewPrScreen(
-                                            orderModel: orderModel,
-                                          ),
+                          if (_shouldShowPrSection()) ...[
+                            const SizedBox(height: 14),
+                            // Public Relations (PR) Section
+                            Container(
+                              padding: EdgeInsets.all(isTablet ? 20.0 : 16.0),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1B1B24),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: _assignedPrProfiles.isNotEmpty
+                                      ? const Color(0xFF22C55E)
+                                          .withValues(alpha: 0.28)
+                                      : Colors.white.withValues(alpha: 0.08),
+                                  width: 1.0,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.35),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 32,
+                                        height: 32,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFE931E)
+                                              .withValues(alpha: 0.12),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
                                         ),
-                                      ).then((_) {
-                                        // Refresh the order data when returning
-                                        _fetchOrderDetails();
-                                      });
-                                    },
-                                    borderRadius: 25,
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: screenWidth * 0.05,
-                                      vertical: screenHeight * 0.015,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.person_search,
-                                          color: Colors.white,
+                                        child: const Icon(
+                                          Icons.supervised_user_circle_rounded,
+                                          color: Color(0xFFFE931E),
+                                          size: 18,
                                         ),
-                                        SizedBox(width: 8.w),
-                                        Text(
-                                          'Find a New PR',
+                                      ),
+                                      const SizedBox(width: 10),
+                                      const Expanded(
+                                        child: Text(
+                                          'Public Relations (PR)',
                                           style: TextStyle(
                                             color: Colors.white,
-                                            fontSize: screenWidth * 0.04,
-                                            fontWeight: FontWeight.bold,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: 0.2,
                                           ),
-                                          textScaler:
-                                              const TextScaler.linear(1.0),
+                                        ),
+                                      ),
+                                      if (_assignedPrProfiles.isNotEmpty) ...[
+                                        Builder(
+                                          builder: (_) {
+                                            final allPending =
+                                                _assignedPrProfiles.every(
+                                              (p) => p['isPending'] == true,
+                                            );
+                                            final badgeColor = allPending
+                                                ? const Color(0xFFFE931E)
+                                                : const Color(0xFF22C55E);
+                                            final badgeText = allPending
+                                                ? 'PR Requested'
+                                                : 'PR Assigned';
+                                            return Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: badgeColor
+                                                    .withValues(alpha: 0.15),
+                                                borderRadius:
+                                                    BorderRadius.circular(20),
+                                                border: Border.all(
+                                                  color: badgeColor
+                                                      .withValues(alpha: 0.45),
+                                                  width: 1,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    allPending
+                                                        ? Icons
+                                                            .schedule_rounded
+                                                        : Icons
+                                                            .verified_rounded,
+                                                    color: badgeColor,
+                                                    size: 13,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    badgeText,
+                                                    style: TextStyle(
+                                                      color: badgeColor,
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                          },
                                         ),
                                       ],
+                                    ],
+                                  ),
+                                  if (_isLoadingPrs &&
+                                      _assignedPrProfiles.isEmpty) ...[
+                                    const SizedBox(height: 14),
+                                    const Center(
+                                      child: SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Color(0xFFFE931E),
+                                        ),
+                                      ),
                                     ),
+                                  ] else if (_assignedPrProfiles
+                                      .isNotEmpty) ...[
+                                    const SizedBox(height: 12),
+                                    ..._assignedPrProfiles.map((pr) {
+                                      final prName =
+                                          (pr['name'] ?? 'PR Manager')
+                                              .toString();
+                                      final prImage =
+                                          (pr['profile_image'] ?? '')
+                                              .toString()
+                                              .trim();
+                                      final prSubtitle = (pr['subtitle'] ??
+                                              'Public Relations Manager')
+                                          .toString();
+                                      final statusLabel = (pr['statusLabel'] ??
+                                              'PR Assigned')
+                                          .toString();
+                                      final isPending = pr['isPending'] == true;
+                                      final statusColor = isPending
+                                          ? const Color(0xFFFE931E)
+                                          : const Color(0xFF22C55E);
+
+                                      return Container(
+                                        margin:
+                                            const EdgeInsets.only(bottom: 10),
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF232330),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.08),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            ProfileImageWidget(
+                                              imageUrl: prImage.isNotEmpty
+                                                  ? prImage
+                                                  : null,
+                                              size: isTablet ? 52 : 46,
+                                              backgroundColor:
+                                                  const Color(0xFF17171F),
+                                              placeholderIcon: Icons.person,
+                                              placeholderIconColor:
+                                                  Colors.grey[500],
+                                              borderColor:
+                                                  AppColors.rainbowAccent,
+                                              borderWidth: 1.8,
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    prName,
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 14.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                  const SizedBox(height: 3),
+                                                  Text(
+                                                    prSubtitle,
+                                                    style: TextStyle(
+                                                      color: Colors.white
+                                                          .withValues(
+                                                              alpha: 0.6),
+                                                      fontSize: 12,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 9,
+                                                vertical: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: statusColor
+                                                    .withValues(alpha: 0.14),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                              ),
+                                              child: Text(
+                                                statusLabel,
+                                                style: TextStyle(
+                                                  color: statusColor,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }),
+                                  ] else ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Assign a PR manager to negotiate and handle this event logistics for you.',
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.65),
+                                        fontSize: 13,
+                                        height: 1.4,
+                                      ),
+                                    ),
+                                  ],
+                                  if (_shouldShowFindPR()) ...[
+                                    SizedBox(
+                                      height: _assignedPrProfiles.isNotEmpty
+                                          ? 4
+                                          : 14,
+                                    ),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: GradientButton(
+                                        onPressed: () {
+                                          if (_orderData == null) return;
+                                          final orderModel =
+                                              OrderModel.fromJson(_orderData!);
+                                          Navigator.push(
+                                            context,
+                                            MaterialPageRoute(
+                                              builder: (context) =>
+                                                  TalentFindNewPrScreen(
+                                                orderModel: orderModel,
+                                              ),
+                                            ),
+                                          ).then((_) {
+                                            _fetchOrderDetails();
+                                          });
+                                        },
+                                        borderRadius: 16,
+                                        height: 48,
+                                        child: const Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Icon(
+                                              Icons.person_search_rounded,
+                                              color: Colors.white,
+                                              size: 18,
+                                            ),
+                                            SizedBox(width: 8),
+                                            Text(
+                                              'Find a PR Manager',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+
+                          SizedBox(height: isTablet ? 32.0 : 24.0),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // Bottom Accept/Reject Action Bar (when status is Requested)
+                  if (_shouldShowAcceptRejectButtons())
+                    Container(
+                      padding: EdgeInsets.fromLTRB(
+                        isTablet ? 24.0 : screenWidth * 0.045,
+                        14,
+                        isTablet ? 24.0 : screenWidth * 0.045,
+                        MediaQuery.of(context).padding.bottom > 0
+                            ? MediaQuery.of(context).padding.bottom + 8
+                            : 18,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF131313).withOpacity(0.96),
+                        border: Border(
+                          top: BorderSide(
+                            color: Colors.white.withOpacity(0.08),
+                            width: 1.0,
+                          ),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.4),
+                            blurRadius: 16,
+                            offset: const Offset(0, -4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 50,
+                              child: OutlinedButton(
+                                onPressed: _isUpdatingStatus
+                                    ? null
+                                    : _showRejectReasonSheet,
+                                style: OutlinedButton.styleFrom(
+                                  side: BorderSide(
+                                    color: Colors.white.withOpacity(0.25),
+                                    width: 1.2,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  backgroundColor:
+                                      Colors.white.withOpacity(0.04),
+                                ),
+                                child: _isUpdatingStatus
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child:
+                                            GradientCircularProgressIndicator(
+                                                strokeWidth: 2),
+                                      )
+                                    : const Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(Icons.close_rounded,
+                                              color: Colors.white70,
+                                              size: 18),
+                                          SizedBox(width: 6),
+                                          Text(
+                                            'Decline',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: SizedBox(
+                              height: 50,
+                              child: ElevatedButton(
+                                onPressed: _isUpdatingStatus
+                                    ? null
+                                    : () => _updateOrderStatus(true),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF16A34A),
+                                  elevation: 4,
+                                  shadowColor: const Color(0xFF16A34A)
+                                      .withOpacity(0.4),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
                                   ),
                                 ),
-                              ],
+                                child: _isUpdatingStatus
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child:
+                                            GradientCircularProgressIndicator(
+                                                strokeWidth: 2),
+                                      )
+                                    : const Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(Icons.check_rounded,
+                                              color: Colors.white, size: 20),
+                                          SizedBox(width: 6),
+                                          Text(
+                                            'Interested',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                              ),
                             ),
                           ),
                         ],
-                      ],
-
-                      SizedBox(height: screenHeight * 0.1),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Accept/Reject Buttons - Only show when status is "Requested"
-              if (_shouldShowAcceptRejectButtons())
-                Container(
-                  padding: EdgeInsets.all(screenWidth * 0.04),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(20.r),
+                      ),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SizedBox(
-                          height: screenHeight * 0.065,
-                          child: OutlinedButton(
-                            onPressed: _isUpdatingStatus
-                                ? null
-                                : _showRejectReasonSheet,
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(
-                                color: Colors.white,
-                                width: 1,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(30.r),
-                              ),
-                            ),
-                            child: _isUpdatingStatus
-                                ? SizedBox(
-                                    width: 20.w,
-                                    height: 20.h,
-                                    child: GradientCircularProgressIndicator(
-                                        strokeWidth: 2),
-                                  )
-                                : Text(
-                                    'Decline',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: screenWidth * 0.045,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    textScaler: const TextScaler.linear(1.0),
-                                  ),
-                          ),
-                        ),
-                      ),
-                      SizedBox(width: screenWidth * 0.04),
-                      Expanded(
-                        child: SizedBox(
-                          height: screenHeight * 0.065,
-                          child: ElevatedButton(
-                            onPressed: _isUpdatingStatus
-                                ? null
-                                : () => _updateOrderStatus(true),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF16A34A),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(30.r),
-                              ),
-                            ),
-                            child: _isUpdatingStatus
-                                ? SizedBox(
-                                    width: 20.w,
-                                    height: 20.h,
-                                    child: GradientCircularProgressIndicator(
-                                        strokeWidth: 2),
-                                  )
-                                : Text(
-                                    'Interested',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: screenWidth * 0.045,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    textScaler: const TextScaler.linear(1.0),
-                                  ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -1323,6 +2594,7 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
     final size = MediaQuery.of(context).size;
     final screenWidth = size.width;
     final screenHeight = size.height;
+    final isTablet = screenWidth > 600;
 
     final reasons = [
       {
@@ -1346,78 +2618,29 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       constraints: BoxConstraints(
-        minWidth: MediaQuery.of(context).size.width,
-        maxWidth: MediaQuery.of(context).size.width,
+        minWidth: isTablet ? 540 : MediaQuery.of(context).size.width,
+        maxWidth: isTablet ? 540 : MediaQuery.of(context).size.width,
       ),
       builder: (sheetContext) {
-        return _RejectEventModal(
-          screenWidth: screenWidth,
-          screenHeight: screenHeight,
-          reasons: reasons,
-          selectedReason: selectedReason,
-          onReject: () {
-            Navigator.of(sheetContext).pop();
-            _updateOrderStatus(false, skipConfirmation: true);
-          },
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isTablet ? 540 : double.infinity,
+            ),
+            child: _RejectEventModal(
+              screenWidth: screenWidth,
+              screenHeight: screenHeight,
+              isTablet: isTablet,
+              reasons: reasons,
+              selectedReason: selectedReason,
+              onReject: () {
+                Navigator.of(sheetContext).pop();
+                _updateOrderStatus(false, skipConfirmation: true);
+              },
+            ),
+          ),
         );
       },
-    );
-  }
-
-  Widget _buildDetailRow(String label, String value, double screenWidth,
-      [bool isOrange = false]) {
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: screenWidth * 0.03),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.grey[500],
-              fontSize: screenWidth * 0.04,
-            ),
-            textScaler: const TextScaler.linear(1.0),
-          ),
-          SizedBox(width: 16.w),
-          Expanded(
-            child: Text(
-              value,
-              style: TextStyle(
-                color: AppColors.notice,
-                fontSize: screenWidth * 0.04,
-                fontWeight: isOrange ? FontWeight.bold : FontWeight.normal,
-              ),
-              textScaler: const TextScaler.linear(1.0),
-              textAlign: TextAlign.right,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDivider() {
-    final size = MediaQuery.of(context).size;
-    final screenWidth = size.width;
-
-    return Padding(
-      padding:
-          EdgeInsets.only(left: screenWidth * 0.01, right: screenWidth * 0.2),
-      child: Container(
-        height: 1.5, // The thickness of the divider
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [
-              Color(0xFF383838).withOpacity(0.5),
-              const Color(0xFF383838), // Solid color for the left side
-            ],
-            stops: const [0.0, 0.2],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1425,6 +2648,7 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen> {
 class _RejectEventModal extends StatefulWidget {
   final double screenWidth;
   final double screenHeight;
+  final bool isTablet;
   final List<Map<String, String>> reasons;
   final String selectedReason;
   final VoidCallback onReject;
@@ -1432,6 +2656,7 @@ class _RejectEventModal extends StatefulWidget {
   const _RejectEventModal({
     required this.screenWidth,
     required this.screenHeight,
+    this.isTablet = false,
     required this.reasons,
     required this.selectedReason,
     required this.onReject,
@@ -1460,183 +2685,248 @@ class _RejectEventModalState extends State<_RejectEventModal> {
 
   @override
   Widget build(BuildContext context) {
+    final isTablet = widget.isTablet;
+
     return Padding(
       padding: EdgeInsets.only(
-        left: widget.screenWidth * 0.04,
-        right: widget.screenWidth * 0.04,
+        left: isTablet ? 24.0 : widget.screenWidth * 0.04,
+        right: isTablet ? 24.0 : widget.screenWidth * 0.04,
         bottom: MediaQuery.of(context).viewInsets.bottom +
-            widget.screenHeight * 0.02,
-        top: widget.screenHeight * 0.08,
+            (isTablet ? 20.0 : widget.screenHeight * 0.02),
+        top: isTablet ? 40.0 : widget.screenHeight * 0.08,
       ),
       child: Container(
-        padding: EdgeInsets.all(widget.screenWidth * 0.05),
+        padding: EdgeInsets.all(isTablet ? 24.0 : widget.screenWidth * 0.05),
         decoration: BoxDecoration(
-          color: const Color(0xFF3E3E3E),
+          color: const Color(0xFF1B1B24),
           borderRadius: BorderRadius.circular(28.r),
+          border: Border.all(
+            color: Colors.white.withOpacity(0.08),
+            width: 1.0,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.5),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
+            ),
+          ],
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
             Row(
               children: [
-                Center(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => Navigator.of(context).pop(),
-                    child: Container(
-                      padding: EdgeInsets.all(widget.screenWidth * 0.02),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1B1B1D),
-                        borderRadius: BorderRadius.circular(12.r),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).pop(),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF14141B),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.white.withOpacity(0.08),
                       ),
-                      child: Icon(
-                        Icons.chevron_left,
-                        color: Color(0xFFE8E8E8),
-                        size: 27.r,
-                      ),
+                    ),
+                    child: const Icon(
+                      Icons.chevron_left_rounded,
+                      color: Colors.white,
+                      size: 22,
                     ),
                   ),
                 ),
                 Expanded(
                   child: Text(
-                    'Reject Event',
+                    'Decline Event Request',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: widget.screenWidth * 0.06,
-                      fontWeight: FontWeight.bold,
+                      fontSize: isTablet ? 20.0 : 17.0,
+                      fontWeight: FontWeight.w700,
                     ),
                     textAlign: TextAlign.center,
                   ),
                 ),
-                SizedBox(width: 48.w),
+                const SizedBox(width: 36),
               ],
             ),
-            SizedBox(height: widget.screenHeight * 0.01),
+            const SizedBox(height: 8),
             Center(
               child: Text(
-                "Please tell us why you're cancelling this event",
+                'Please select a reason for declining this request',
                 style: TextStyle(
-                  color: Colors.grey[300],
-                  fontSize: widget.screenWidth * 0.04,
+                  color: Colors.white.withOpacity(0.55),
+                  fontSize: 13,
                 ),
                 textAlign: TextAlign.center,
               ),
             ),
-            SizedBox(height: widget.screenHeight * 0.03),
+            const SizedBox(height: 18),
             ...widget.reasons.map(
               (reason) {
                 final isSelected = _selectedReason == reason['value'];
                 return Padding(
-                  padding: EdgeInsets.only(bottom: widget.screenHeight * 0.015),
+                  padding: const EdgeInsets.only(bottom: 10),
                   child: GestureDetector(
                     onTap: () {
                       setState(() {
                         _selectedReason = reason['value']!;
                       });
                     },
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 26.w,
-                          height: 26.h,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: Colors.white,
-                              width: 2,
-                            ),
-                          ),
-                          child: Center(
-                            child: Container(
-                              width: 14.w,
-                              height: 14.h,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? const Color(0xFFFE931E).withOpacity(0.08)
+                            : const Color(0xFF14141B),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isSelected
+                              ? const Color(0xFFFE931E).withOpacity(0.5)
+                              : Colors.white.withOpacity(0.06),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 20,
+                            height: 20,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
                                 color: isSelected
-                                    ? Colors.white
-                                    : Colors.transparent,
+                                    ? const Color(0xFFFE931E)
+                                    : Colors.white38,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: isSelected
+                                ? Center(
+                                    child: Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: const BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: Color(0xFFFE931E),
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              reason['label']!,
+                              style: TextStyle(
+                                color:
+                                    isSelected ? Colors.white : Colors.white70,
+                                fontSize: 13.5,
+                                fontWeight: isSelected
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
                               ),
                             ),
                           ),
-                        ),
-                        SizedBox(width: widget.screenWidth * 0.03),
-                        Expanded(
-                          child: Text(
-                            reason['label']!,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: widget.screenWidth * 0.04,
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
               },
             ),
             if (_selectedReason == 'other') ...[
-              SizedBox(height: widget.screenHeight * 0.02),
+              const SizedBox(height: 4),
               Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: widget.screenWidth * 0.03,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.transparent,
-                  borderRadius: BorderRadius.circular(16.r),
+                  color: const Color(0xFF14141B),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: Colors.grey[600]!,
+                    color: Colors.white.withOpacity(0.12),
                   ),
                 ),
                 child: TextField(
                   controller: _remarksController,
                   maxLines: 3,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
+                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                  decoration: InputDecoration(
                     border: InputBorder.none,
                     hintText: 'Type your reason here...',
-                    hintStyle: TextStyle(color: Colors.grey),
+                    hintStyle: TextStyle(
+                      color: Colors.white.withOpacity(0.35),
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ),
             ],
-            SizedBox(height: widget.screenHeight * 0.03),
+            const SizedBox(height: 20),
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Colors.white, width: 2),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(30.r),
+                  child: SizedBox(
+                    height: 48,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(
+                          color: Colors.white.withOpacity(0.2),
+                          width: 1.2,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                       ),
-                    ),
-                    child: Text(
-                      'Back',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: widget.screenWidth * 0.045,
-                        fontWeight: FontWeight.bold,
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
                 ),
-                SizedBox(width: widget.screenWidth * 0.04),
+                const SizedBox(width: 12),
                 Expanded(
-                  child: GradientButton(
-                    onPressed: widget.onReject,
-                    borderRadius: 22,
-                    padding: EdgeInsets.symmetric(
-                      vertical: widget.screenHeight * 0.015,
-                    ),
-                    child: Text(
-                      'Submit',
-                      style: TextStyle(
-                        color: Color(0xFF131313),
-                        fontSize: widget.screenWidth * 0.045,
-                        fontWeight: FontWeight.bold,
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: widget.onReject,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFE53935),
+                        elevation: 4,
+                        shadowColor: const Color(0xFFE53935).withOpacity(0.4),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: const Text(
+                        'Decline Event',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),

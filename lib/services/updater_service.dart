@@ -5,6 +5,7 @@ import 'package:house_of_talent/models/talent_profile_extended_data.dart';
 import 'package:house_of_talent/models/talent_update_model.dart';
 import 'package:house_of_talent/config/api_end_points.dart';
 import 'package:house_of_talent/config/primary_config_data.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/services/talent_service.dart';
 
 class UpdaterService {
@@ -30,20 +31,40 @@ class UpdaterService {
     String? govtIdBackUrl,
     String? profileImage,
   }) async {
+    HttpLogger.logEvent(
+      'UpdaterService.updateTalentProfile',
+      'Initiating talent profile update for userId: $userId, name: $name',
+    );
+
     // Fetch current product data
     Map<String, dynamic>? currentProductData;
     try {
-      final productResponse = await TalentService.getTalentById(userId!);
-      final productData = jsonDecode(productResponse.body);
+      if (userId != null && userId > 0) {
+        final productResponse = await TalentService.getTalentById(userId);
+        final productData = jsonDecode(productResponse.body);
 
-      if (productData['success'] == 1 &&
-          productData['result'] != null &&
-          productData['result']['data'] != null &&
-          productData['result']['data'].isNotEmpty) {
-        currentProductData =
-            Map<String, dynamic>.from(productData['result']['data'][0]);
+        if (productData['success'] == 1 &&
+            productData['result'] != null &&
+            productData['result']['data'] != null &&
+            productData['result']['data'].isNotEmpty) {
+          currentProductData =
+              Map<String, dynamic>.from(productData['result']['data'][0]);
+          HttpLogger.logEvent(
+            'UpdaterService.updateTalentProfile',
+            'Current product data retrieved successfully for product ID: $userId',
+          );
+        }
+      } else {
+        HttpLogger.logEvent(
+          'UpdaterService.updateTalentProfile',
+          'Warning: userId is null or invalid ($userId), skipping getTalentById',
+        );
       }
-    } catch (e) {
+    } catch (e, st) {
+      HttpLogger.logEvent(
+        'UpdaterService.updateTalentProfile',
+        'Error fetching current product data: $e\n$st',
+      );
       print('Error fetching current product data: $e');
       // Continue with new data if fetch fails
     }
@@ -166,11 +187,36 @@ class UpdaterService {
     final uri = Uri.parse(
       "${PrimaryConfigData.domainName}:${ApiEndPoints.updateTalent}",
     );
+    final encoded = jsonEncode(requestBody);
 
-    final response = await http.post(
-      uri,
-      body: jsonEncode(requestBody),
+    HttpLogger.logEvent(
+      'UpdaterService.updateTalentProfile',
+      'Sending talent profile update request',
+      {
+        'find_id': userId,
+        'sku': sku,
+        'business_contacts': productUpdate['business_contacts'],
+        'available_events_count':
+            (productUpdate['available_events'] as List?)?.length,
+        'categories_count': (productUpdate['categories'] as List?)?.length,
+        'assets_count': (productUpdate['assets'] as List?)?.length,
+        'govt_id_type': productUpdate['govt_id_type'],
+        'govt_id_front_url': productUpdate['govt_id_front_url'],
+        'govt_id_back_url': productUpdate['govt_id_back_url'],
+      },
+    );
+
+    final response = await HttpLogger.logRequest(
+      tag: 'UpdaterService.updateTalentProfile',
+      method: 'POST',
+      uri: uri,
       headers: {'Content-Type': 'application/json; charset=UTF-8'},
+      body: encoded,
+      send: () => http.post(
+        uri,
+        body: encoded,
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+      ),
     );
 
     return response;

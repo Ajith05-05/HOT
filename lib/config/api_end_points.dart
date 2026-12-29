@@ -16,7 +16,7 @@ class ApiEndPoints {
   static const String customerDelete = '5447/customer/invalid';
 
   //Filter API endpoints
-  static String filterProduct = '9448/product/filterproducts';
+  static String filterProduct = '8005/product/filterproducts';
 
   //Talents Storefront API endpoints
   static String getTalents = '8005/product/filterproducts';
@@ -30,7 +30,7 @@ class ApiEndPoints {
   static String auditionGetall = '7890/audition/getall';
   static String auditionCreate = '7891/audition/create';
   static String auditionEdit = '7891/audition/update';
-  //payment
+  //payment 
   static String paymentUrl = '1230/api/pay';
   // concert seat holds / booking tickets
   static String ticketGetall = '7913/ticket/getall';
@@ -76,6 +76,11 @@ class ApiEndPoints {
 
   //Image Post API
   static String imageupload = "9104/imageupload/create";
+
+  // Chat Attachment Upload Service (port 1060)
+  static String chatUploadBase = "1060";
+  static String chatUploadCreate = "1060/imageupload/create";
+  static String chatUploadDelete = "1060/imageupload/delete";
 }
 
 // :6550/manager/create

@@ -2,9 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/main.dart';
-import 'package:house_of_talent/screens/home/home_providers.dart';
+import 'package:house_of_talent/services/category_service.dart';
 import 'package:house_of_talent/services/talent_service.dart';
-import 'package:house_of_talent/utils/category_utils.dart';
 import 'package:house_of_talent/screens/events/event_flow_helpers.dart';
 import 'package:house_of_talent/screens/events/talent_selection_screen.dart';
 import 'package:house_of_talent/providers/pre_selected_talent_provider.dart';
@@ -82,6 +81,7 @@ class _CreateEventStep3ScreenState
   final double _maxPrice = 1000000;
   int? _bookNowTalentPriceFloor;
   bool _isLoading = false;
+  String? _categoryError;
 
   List<String> _talentCategories = [];
   bool _isLoadingCategories = false;
@@ -98,17 +98,7 @@ class _CreateEventStep3ScreenState
     setState(() => _isLoadingCategories = true);
 
     try {
-      final talentsState = ref.read(homeTalentsProvider);
-      if (talentsState.categories.isEmpty) {
-        await ref.read(homeTalentsProvider.notifier).fetchTalentsAndCategories();
-      }
-
-      var names = CategoryUtils.namesFromHomeTalentCategories(
-        ref.read(homeTalentsProvider).categories,
-      );
-      if (names.isEmpty) {
-        names = await CategoryUtils.fetchNamesFromFilterProducts();
-      }
+      final names = await CategoryService.fetchCategoryNames();
 
       if (!mounted) return;
       setState(() {
@@ -243,12 +233,9 @@ class _CreateEventStep3ScreenState
 
   Future<void> _onSave() async {
     if (_selectedTalentCategories.isEmpty) {
-      AppMessenger.showSnackBar(context, 
-        const SnackBar(
-          content: Text('Please select at least one category'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      setState(() {
+        _categoryError = 'Please select at least one talent category';
+      });
       return;
     }
 
@@ -283,6 +270,7 @@ class _CreateEventStep3ScreenState
         aboutEvent: widget.aboutEvent,
         selectedCategories: _selectedTalentCategories.toList(),
         maximumPrice: maximumPrice,
+        includePriceFilter: _priceRange.start > 0 || _priceRange.end < 1000000,
         lockedBookNowCategory: _lockedBookNowCategory,
       );
 
@@ -293,7 +281,8 @@ class _CreateEventStep3ScreenState
       if (!mounted) return;
 
       if (!result.success) {
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           SnackBar(
             content: Text(result.message ?? 'Failed to filter talents'),
             backgroundColor: Colors.red,
@@ -331,7 +320,8 @@ class _CreateEventStep3ScreenState
         _isLoading = false;
       });
       if (!mounted) return;
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(
           content: Text('Failed to filter talents'),
           backgroundColor: Colors.red,
@@ -420,6 +410,12 @@ class _CreateEventStep3ScreenState
                         decoration: BoxDecoration(
                           color: const Color(0xFF3A3A3A),
                           borderRadius: BorderRadius.circular(15),
+                          border: Border.all(
+                            color: _categoryError != null
+                                ? Colors.redAccent
+                                : Colors.transparent,
+                            width: 1,
+                          ),
                         ),
                         child: _isLoadingCategories
                             ? Row(
@@ -428,7 +424,9 @@ class _CreateEventStep3ScreenState
                                   SizedBox(
                                     width: screenWidth * 0.05,
                                     height: screenWidth * 0.05,
-                                    child: const GradientCircularProgressIndicator(strokeWidth: 2),
+                                    child:
+                                        const GradientCircularProgressIndicator(
+                                            strokeWidth: 2),
                                   ),
                                   SizedBox(width: screenWidth * 0.03),
                                   Text(
@@ -465,6 +463,9 @@ class _CreateEventStep3ScreenState
                                           } else {
                                             _selectedTalentCategories
                                                 .add(category);
+                                          }
+                                          if (_selectedTalentCategories.isNotEmpty) {
+                                            _categoryError = null;
                                           }
                                         });
                                       },
@@ -537,6 +538,20 @@ class _CreateEventStep3ScreenState
                                 ),
                               ),
                       ),
+                      if (_categoryError != null) ...[
+                        const SizedBox(height: 6),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4),
+                          child: Text(
+                            _categoryError!,
+                            style: const TextStyle(
+                              color: Colors.redAccent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
 
                       SizedBox(height: screenHeight * 0.03),
 

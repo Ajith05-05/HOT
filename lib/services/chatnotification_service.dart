@@ -13,33 +13,56 @@ class TalentChatNotificationService {
     required String senderName,
     required String senderImage,
   }) async {
-    final payload = {
-      "domain_name": PrimaryConfigData.domainName,
-      "user_id": PrimaryConfigData.userId,
-      "extras": {
-        "find": {"publicrelation_id": prId},
-        "payload": {
-          "type": "pr",
-          "message": message,
-          "timestamp": timestamp,
-          "order_id": orderId.toString(),
-          "order_number": eventName,
-          "chat_type": "talent_pr", // Private Talent<->PR chat
-          "user_event_name": eventName,
-          "notification_type": "chat",
-          "sender_name": senderName,
-          "sender_image": senderImage,
-        }
-      },
+    final notificationPayload = {
+      "title": senderName.isNotEmpty ? senderName : 'House of Talent',
+      "body": message,
+      "type": "pr",
+      "message": message,
+      "timestamp": timestamp,
+      "order_id": orderId.toString(),
+      "order_number": eventName,
+      "chat_type": "talent_pr", // Private Talent<->PR chat
+      "user_event_name": eventName,
+      "notification_type": "chat",
+      "sender_name": senderName,
+      "sender_image": senderImage,
     };
-    print(payload);
-    try {
-      final response = await http.post(
+
+    Future<http.Response> postWithFind(Map<String, dynamic> find) {
+      final body = {
+        "domain_name": PrimaryConfigData.domainName,
+        "user_id": PrimaryConfigData.userId,
+        "extras": {
+          "find": find,
+          "payload": notificationPayload,
+        },
+      };
+      print(body);
+      return http.post(
         Uri.parse(
             "${PrimaryConfigData.domainName}:${ApiEndPoints.sendIndividualNotification}"),
         headers: {'Content-Type': 'application/json; charset=UTF-8'},
-        body: jsonEncode(payload),
+        body: jsonEncode(body),
       );
+    }
+
+    try {
+      var response = await postWithFind({"publicrelation_id": prId});
+      bool delivered =
+          response.statusCode == 200 || response.statusCode == 201;
+      if (delivered) {
+        try {
+          final parsed = jsonDecode(response.body);
+          if (parsed is Map && parsed['success'] != 1) {
+            delivered = false;
+          }
+        } catch (_) {}
+      }
+
+      // Fallback when pr_details.id holds the PR's customer id instead of publicrelation_id
+      if (!delivered) {
+        response = await postWithFind({"id": prId, "business_type": "pr"});
+      }
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         print("✅ Talent notification sent to PR ID: $prId");
@@ -67,6 +90,8 @@ class TalentChatNotificationService {
       "extras": {
         "find": {},
         "payload": {
+          "title": senderName.isNotEmpty ? senderName : 'House of Talent',
+          "body": message,
           "publicrelation_id": prId,
           "id": customerId,
           "type": {"receiver1": "pr", "receiver2": "customer"},
@@ -116,6 +141,8 @@ class TalentChatNotificationService {
       "extras": {
         "find": {"id": customerId},
         "payload": {
+          "title": senderName.isNotEmpty ? senderName : 'House of Talent',
+          "body": message,
           "type": "customer",
           "message": message,
           "timestamp": timestamp,
@@ -166,6 +193,8 @@ class PRNotificationService {
       "extras": {
         "find": {"product_id": talentId},
         "payload": {
+          "title": senderName.isNotEmpty ? senderName : 'House of Talent',
+          "body": message,
           "type": "talent",
           "message": message,
           "timestamp": timestamp,
@@ -213,6 +242,8 @@ class PRNotificationService {
       "extras": {
         "find": {},
         "payload": {
+          "title": senderName.isNotEmpty ? senderName : 'House of Talent',
+          "body": message,
           "product_id": talentId,
           "id": customerId,
           "type": {
@@ -265,6 +296,8 @@ class PRNotificationService {
       "extras": {
         "find": {"id": customerId},
         "payload": {
+          "title": senderName.isNotEmpty ? senderName : 'House of Talent',
+          "body": message,
           "type": "customer",
           "message": message,
           "timestamp": timestamp,
@@ -315,6 +348,8 @@ class CustomerNotificationService {
       "extras": {
         "find": {},
         "payload": {
+          "title": senderName.isNotEmpty ? senderName : 'House of Talent',
+          "body": message,
           "product_id": talentID,
           "publicrelation_id": prId,
           "type": {
@@ -368,6 +403,8 @@ class CustomerNotificationService {
       "extras": {
         "find": {"product_id": talentID},
         "payload": {
+          "title": senderName.isNotEmpty ? senderName : 'House of Talent',
+          "body": message,
           "type": "talent",
           "message": message,
           "timestamp": timestamp,
@@ -467,23 +504,98 @@ class EventNotificationService {
         ? 'House Of Talent'
         : senderName!.trim();
 
+    final notificationPayload = {
+      "type": "pr",
+      "notification_type": "pr_assigned",
+      "title": 'New Event Assigned!',
+      "body": 'You have been assigned to $eventName',
+      "event_id": (eventId ?? orderId).toString(),
+      "order_id": orderId.toString(),
+      "user_event_name": eventName,
+      if (talentProductId != null)
+        "talent_product_id": talentProductId.toString(),
+      "timestamp": DateTime.now().toIso8601String(),
+      "sender_name": assignedBy,
+      "sender_image": (senderImage ?? '').trim(),
+    };
+
+    Future<http.Response> postWithFind(Map<String, dynamic> find) {
+      final body = {
+        "domain_name": PrimaryConfigData.domainName,
+        "user_id": PrimaryConfigData.userId,
+        "extras": {
+          "find": find,
+          "payload": notificationPayload,
+        },
+      };
+      return http.post(
+        Uri.parse(
+            "${PrimaryConfigData.domainName}:${ApiEndPoints.sendIndividualNotification}"),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode(body),
+      );
+    }
+
+    try {
+      var response = await postWithFind({"publicrelation_id": prId});
+      bool delivered =
+          response.statusCode == 200 || response.statusCode == 201;
+      if (delivered) {
+        try {
+          final parsed = jsonDecode(response.body);
+          if (parsed is Map && parsed['success'] != 1) {
+            delivered = false;
+          }
+        } catch (_) {}
+      }
+
+      if (!delivered) {
+        response = await postWithFind({"id": prId, "business_type": "pr"});
+      }
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        print("✅ PR-assigned notification sent to PR ID: $prId");
+      } else {
+        print(
+            "❌ Failed to send PR-assigned notification to PR: ${response.body}");
+      }
+    } catch (e) {
+      print("🚨 PR-assigned notification to PR error: $e");
+    }
+  }
+
+  static Future<void> sendPRStatusResponseNotificationToTalent({
+    required int talentId,
+    required int orderId,
+    int? eventId,
+    required String eventName,
+    required bool isAccepted,
+    String? prName,
+    String? senderImage,
+  }) async {
+    final actor =
+        (prName ?? '').trim().isEmpty ? 'PR Manager' : prName!.trim();
+    final title = isAccepted ? 'PR Request Accepted' : 'PR Request Declined';
+    final body = isAccepted
+        ? '$actor accepted your PR request for $eventName'
+        : '$actor declined your PR request for $eventName';
+
     final payload = {
       "domain_name": PrimaryConfigData.domainName,
       "user_id": PrimaryConfigData.userId,
       "extras": {
-        "find": {"publicrelation_id": prId},
+        "find": {"product_id": talentId},
         "payload": {
-          "type": "pr",
-          "notification_type": "pr_assigned",
-          "title": 'New Event Assigned!',
-          "body": 'You have been assigned to $eventName',
-          "event_id": (eventId ?? orderId).toString(),
+          "type": "talent",
+          "notification_type":
+              isAccepted ? "pr_request_accepted" : "pr_request_declined",
+          "title": title,
+          "body": body,
           "order_id": orderId.toString(),
+          if (eventId != null && eventId > 0) "event_id": eventId.toString(),
           "user_event_name": eventName,
-          if (talentProductId != null)
-            "talent_product_id": talentProductId.toString(),
           "timestamp": DateTime.now().toIso8601String(),
-          "sender_name": assignedBy,
+          "sender_name": actor,
           "sender_image": (senderImage ?? '').trim(),
         }
       },
@@ -498,13 +610,159 @@ class EventNotificationService {
       );
 
       if (response.statusCode == 200 || response.statusCode == 201) {
-        print("✅ PR-assigned notification sent to PR ID: $prId");
+        print(
+            "✅ PR status notification (${isAccepted ? 'accepted' : 'declined'}) sent to talent ID: $talentId");
       } else {
         print(
-            "❌ Failed to send PR-assigned notification to PR: ${response.body}");
+            "❌ Failed to send PR status notification to talent: ${response.body}");
       }
     } catch (e) {
-      print("🚨 PR-assigned notification to PR error: $e");
+      print("🚨 PR status notification to talent error: $e");
+    }
+  }
+
+  static Future<void> sendOrderStatusNotificationToPR({
+    required int prId,
+    required int orderId,
+    int? eventId,
+    required String eventName,
+    required bool isAccepted,
+    String? senderName,
+    String? senderImage,
+  }) async {
+    final actor =
+        (senderName ?? '').trim().isEmpty ? 'Talent' : senderName!.trim();
+    final title = isAccepted
+        ? '$actor marked event as Interested'
+        : '$actor declined the event';
+    final body = isAccepted
+        ? '$actor is interested in $eventName. Talent chat is now unlocked.'
+        : '$actor declined $eventName.';
+
+    final notificationPayload = {
+      "type": "pr",
+      "notification_type":
+          isAccepted ? "order_request_accepted" : "order_request_declined",
+      "title": title,
+      "body": body,
+      "order_id": orderId.toString(),
+      if (eventId != null && eventId > 0) "event_id": eventId.toString(),
+      "user_event_name": eventName,
+      "timestamp": DateTime.now().toIso8601String(),
+      "sender_name": actor,
+      "sender_image": (senderImage ?? '').trim(),
+    };
+
+    Future<http.Response> postWithFind(Map<String, dynamic> find) {
+      return http.post(
+        Uri.parse(
+            "${PrimaryConfigData.domainName}:${ApiEndPoints.sendIndividualNotification}"),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode({
+          "domain_name": PrimaryConfigData.domainName,
+          "user_id": PrimaryConfigData.userId,
+          "extras": {
+            "find": find,
+            "payload": notificationPayload,
+          },
+        }),
+      );
+    }
+
+    try {
+      var response = await postWithFind({"publicrelation_id": prId});
+      bool delivered =
+          response.statusCode == 200 || response.statusCode == 201;
+      if (delivered) {
+        try {
+          final parsed = jsonDecode(response.body);
+          if (parsed is Map && parsed['success'] != 1) delivered = false;
+        } catch (_) {}
+      }
+      if (!delivered) {
+        response = await postWithFind({"id": prId, "business_type": "pr"});
+      }
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        print("✅ Order status notification sent to PR ID: $prId");
+      } else {
+        print(
+            "❌ Failed to send order status notification to PR: ${response.body}");
+      }
+    } catch (e) {
+      print("🚨 Order status notification to PR error: $e");
+    }
+  }
+
+  static Future<void> sendPRChatPermissionNotificationToPR({
+    required int prId,
+    required int orderId,
+    int? eventId,
+    required String eventName,
+    required bool isEnabled,
+    String? senderName,
+    String? senderImage,
+  }) async {
+    final actor =
+        (senderName ?? '').trim().isEmpty ? 'Talent' : senderName!.trim();
+    final title = isEnabled
+        ? 'Added to Customer Chat'
+        : 'Removed from Customer Chat';
+    final body = isEnabled
+        ? '$actor enabled customer chat access for $eventName'
+        : '$actor disabled customer chat access for $eventName';
+
+    final notificationPayload = {
+      "type": "pr",
+      "notification_type": "order_status_update",
+      "title": title,
+      "body": body,
+      "order_id": orderId.toString(),
+      if (eventId != null && eventId > 0) "event_id": eventId.toString(),
+      "user_event_name": eventName,
+      "allow_pr_chat": isEnabled.toString(),
+      "timestamp": DateTime.now().toIso8601String(),
+      "sender_name": actor,
+      "sender_image": (senderImage ?? '').trim(),
+    };
+
+    Future<http.Response> postWithFind(Map<String, dynamic> find) {
+      return http.post(
+        Uri.parse(
+            "${PrimaryConfigData.domainName}:${ApiEndPoints.sendIndividualNotification}"),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode({
+          "domain_name": PrimaryConfigData.domainName,
+          "user_id": PrimaryConfigData.userId,
+          "extras": {
+            "find": find,
+            "payload": notificationPayload,
+          },
+        }),
+      );
+    }
+
+    try {
+      var response = await postWithFind({"publicrelation_id": prId});
+      bool delivered =
+          response.statusCode == 200 || response.statusCode == 201;
+      if (delivered) {
+        try {
+          final parsed = jsonDecode(response.body);
+          if (parsed is Map && parsed['success'] != 1) delivered = false;
+        } catch (_) {}
+      }
+      if (!delivered) {
+        response = await postWithFind({"id": prId, "business_type": "pr"});
+      }
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        print(
+            "✅ PR chat permission notification (enabled=$isEnabled) sent to PR ID: $prId");
+      } else {
+        print(
+            "❌ Failed to send PR chat permission notification: ${response.body}");
+      }
+    } catch (e) {
+      print("🚨 PR chat permission notification error: $e");
     }
   }
 
@@ -570,8 +828,8 @@ class EventNotificationService {
     required int talentId,
     required int eventId,
     required String eventName,
-    String title = 'New event created',
-    String body = 'Tap to view event details',
+    String title = 'New Event Request',
+    String body = 'You have received a new event request. Tap to view details.',
   }) async {
     final payload = {
       "domain_name": PrimaryConfigData.domainName,
@@ -616,8 +874,8 @@ class EventNotificationService {
     required int eventId,
     required String eventName,
     required int talentProductId,
-    String title = 'New event created',
-    String body = 'Tap to view event details',
+    String title = 'New Event Request',
+    String body = 'New event request received. Tap to view details.',
   }) async {
     final payload = {
       "domain_name": PrimaryConfigData.domainName,
@@ -697,7 +955,7 @@ class EventNotificationService {
 class OrgEventNotificationService {
   static Future<void> sendOrgEventCreatedNotificationToTalent({
     required int talentId,
-    required int eventId,
+    required dynamic eventId,
     required String eventName,
     required String orgName,
     required int creatorId,
@@ -751,6 +1009,77 @@ class OrgEventNotificationService {
       }
     } catch (e) {
       print("🚨 Org event-created notification error: $e");
+    }
+  }
+
+  /// Tells the event creator (organization) that a talent answered the invite.
+  /// [status] is `accepted` or `declined`; the title and body follow it.
+  static Future<void> sendOrgEventTalentResponseToCreator({
+    required int creatorId,
+    required String status,
+    required String talentName,
+    required int talentProductId,
+    required dynamic eventId,
+    required String eventName,
+    String senderImage = '',
+  }) async {
+    final normalized = status.trim().toLowerCase();
+    final isAccepted = normalized == 'accepted';
+    final isDeclined = normalized == 'declined';
+    final name = talentName.trim().isEmpty ? 'A talent' : talentName.trim();
+    final event = eventName.trim().isEmpty ? 'your event' : eventName.trim();
+    final title = isAccepted
+        ? 'Talent accepted event'
+        : isDeclined
+            ? 'Talent declined event'
+            : 'Talent event response';
+    final action = isAccepted
+        ? 'accepted'
+        : isDeclined
+            ? 'declined'
+            : normalized;
+    final body = '$name has $action the invitation to $event.';
+
+    final payload = {
+      "domain_name": PrimaryConfigData.domainName,
+      "user_id": PrimaryConfigData.userId,
+      "extras": {
+        "find": {"id": creatorId},
+        "payload": {
+          "type": "customer",
+          "notification_type": "org_event_talent_response",
+          "talent_response_status": normalized,
+          "title": title,
+          "body": body,
+          "creator_id": creatorId.toString(),
+          "product_id": talentProductId.toString(),
+          "order_id": eventId.toString(),
+          "event_id": eventId.toString(),
+          "user_event_name": event,
+          "timestamp": DateTime.now().toIso8601String(),
+          "sender_name": talentName.trim(),
+          "sender_image": senderImage.trim(),
+        }
+      },
+    };
+
+    try {
+      final response = await http.post(
+        Uri.parse(
+            "${PrimaryConfigData.domainName}:${ApiEndPoints.sendIndividualNotification}"),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode(payload),
+      );
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        print(
+            "✅ Org event $normalized notification sent to creator id: $creatorId");
+      } else {
+        print(
+            "❌ Failed to send org event response to creator: ${response.body}");
+      }
+    } catch (e) {
+      print("🚨 Org event response to creator error: $e");
     }
   }
 }
@@ -1073,12 +1402,9 @@ class AuditionNotificationService {
     required String slotLabel,
     String senderImage = '',
   }) async {
-    final name =
-        talentName.trim().isEmpty ? 'A talent' : talentName.trim();
-    final role =
-        roleTitle.trim().isEmpty ? 'audition' : roleTitle.trim();
-    final slot =
-        slotLabel.trim().isEmpty ? 'a timing' : slotLabel.trim();
+    final name = talentName.trim().isEmpty ? 'A talent' : talentName.trim();
+    final role = roleTitle.trim().isEmpty ? 'audition' : roleTitle.trim();
+    final slot = slotLabel.trim().isEmpty ? 'a timing' : slotLabel.trim();
     final body = '$name chose $slot for $role.';
 
     final payload = {

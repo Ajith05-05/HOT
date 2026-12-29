@@ -355,7 +355,8 @@ class _FilterBottomSheetState extends ConsumerState<FilterBottomSheet> {
                         height: 44.h,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: AppColors.rainbowAccent,
+                          color: AppColors.
+                          rainbowAccent,
                           borderRadius: BorderRadius.circular(22.r),
                         ),
                         child: Text(

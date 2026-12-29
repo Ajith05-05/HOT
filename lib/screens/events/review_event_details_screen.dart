@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/providers/selected_subscription_plan_provider.dart';
 import 'package:house_of_talent/screens/events/event_request_success_screen.dart';
+import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
 import 'package:house_of_talent/services/event_services.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/services/user_services.dart';
 import 'package:house_of_talent/utils/app_size.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
@@ -78,6 +80,13 @@ class _ReviewEventDetailsScreenState
         eventLocation['zip'] ?? '',
       ].where((s) => s.isNotEmpty).join(', ');
 
+      final isPrUser =
+          (HiveStorageService.getBusinessType() ?? '').toLowerCase().trim() ==
+              'pr';
+      final currentPrId = isPrUser
+          ? (HiveStorageService.getPRId() ?? HiveStorageService.getUserId())
+          : null;
+
       // Prepare forms data with all details
       final Map<String, dynamic> formsData = {
         'talent_category': widget.eventDetails['talent_category'] ?? '',
@@ -87,11 +96,27 @@ class _ReviewEventDetailsScreenState
         'event_location': eventLocation,
         'about_event': widget.eventDetails['about_event'] ?? '',
         'selected_talent_prices': _buildSelectedTalentPrices(),
+        if (isPrUser) 'created_by_pr': true,
+        if (isPrUser && currentPrId != null) 'creator_pr_id': currentPrId,
       };
 
       // Get selected subscription plan from provider
       final selectedPlan = ref.read(selectedSubscriptionPlanProvider);
       String subscriptionPlanString = selectedPlan?.id.toString() ?? '';
+
+      HttpLogger.logEvent('ReviewEventDetailsScreen.submit', 'Submitting event request', {
+        'domain_name': PrimaryConfigData.domainName,
+        'user_id': userId,
+        'user_name': userName,
+        'phone_number': phoneNumber,
+        'event_name': widget.eventName,
+        'event_category_name': widget.eventCategoryName,
+        'event_category_id': widget.eventCategoryId,
+        'event_date': widget.eventDate,
+        'selected_talents_count': widget.selectedTalents.length,
+        'subscription_plan': subscriptionPlanString,
+        'forms_data': formsData,
+      });
 
       // Create event
       final createEventResponse = await EventServices.submitEvent(
@@ -111,21 +136,30 @@ class _ReviewEventDetailsScreenState
       );
 
       final parseCreateEventResponse = jsonDecode(createEventResponse.body);
-      print("Event Create Response: $parseCreateEventResponse");
+      HttpLogger.logEvent('ReviewEventDetailsScreen.submit', 'Event create response parsed', {
+        'domain_name': PrimaryConfigData.domainName,
+        'status_code': createEventResponse.statusCode,
+        'response': parseCreateEventResponse,
+      });
 
       setState(() {
         _isSubmitting = false;
       });
 
       if (parseCreateEventResponse["success"] == 1) {
+        HttpLogger.logEvent('ReviewEventDetailsScreen.submit', 'Event request created successfully', {
+          'domain_name': PrimaryConfigData.domainName,
+          'result': parseCreateEventResponse['result'],
+        });
+
         final int? createdEventId =
             _extractCreatedEventId(parseCreateEventResponse);
 
         if (createdEventId != null) {
           await _sendEventCreatedNotifications(createdEventId);
         } else {
-          print(
-              "⚠️ Event created but could not resolve created event id from response. Skipping talent event notifications.");
+          HttpLogger.logEvent('ReviewEventDetailsScreen.submit',
+              'Event created but could not resolve created event id from response');
         }
 
         if (!mounted) return;
@@ -137,6 +171,10 @@ class _ReviewEventDetailsScreenState
           ),
         );
       } else {
+        HttpLogger.logEvent('ReviewEventDetailsScreen.submit', 'Event creation unsuccessful', {
+          'domain_name': PrimaryConfigData.domainName,
+          'response': parseCreateEventResponse,
+        });
         if (!mounted) return;
         AppMessenger.showSnackBar(context, 
           SnackBar(
@@ -145,8 +183,8 @@ class _ReviewEventDetailsScreenState
           ),
         );
       }
-    } catch (e) {
-      print('err in _submitEventRequest $e');
+    } catch (e, st) {
+      HttpLogger.logEvent('ReviewEventDetailsScreen.submit', 'Submit event request failed: $e\n$st');
       setState(() {
         _isSubmitting = false;
       });
@@ -215,21 +253,42 @@ class _ReviewEventDetailsScreenState
         talentId: talentId,
         eventId: createdEventId,
         eventName: widget.eventName,
-        title: 'New event request',
-        body: '${widget.eventName} event is created',
+        title: 'New Event Request',
+        body: 'You have received a new event request for ${widget.eventName}',
       );
     }
+
+    final isPrUser =
+        (HiveStorageService.getBusinessType() ?? '').toLowerCase().trim() ==
+            'pr';
+    final currentPrId = isPrUser
+        ? (HiveStorageService.getPRId() ?? HiveStorageService.getUserId())
+        : null;
+    final currentUserId = HiveStorageService.getUserId();
 
     final prTalentPairs =
         await _resolvePrTalentPairsForEventNotifications(talentIds);
     for (final pair in prTalentPairs) {
+      // If the event was created by a PR and this talent's PR is that same PR,
+      // do not send notification to the PR.
+      final bool isSamePr = isPrUser &&
+          ((currentPrId != null && pair.prId == currentPrId) ||
+              (currentUserId != null && pair.prId == currentUserId));
+      if (isSamePr) {
+        HttpLogger.logEvent(
+          'ReviewEventDetailsScreen._sendEventCreatedNotifications',
+          'Skipping PR notification: event creator PR ($currentPrId) is the same as talent PR (${pair.prId})',
+        );
+        continue;
+      }
+
       await EventNotificationService.sendEventCreatedNotificationToPR(
         prId: pair.prId,
         talentProductId: pair.talentProductId,
         eventId: createdEventId,
         eventName: widget.eventName,
-        title: 'New event request',
-        body: '${widget.eventName} event is created',
+        title: 'New Event Request',
+        body: 'New event request received for ${widget.eventName}',
       );
     }
   }

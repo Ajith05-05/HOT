@@ -106,7 +106,7 @@ class OrderServices {
     );
   }
 
-  /// Fetch all orders assigned to a specific PR by publicrelation_id.
+  /// Fetch all orders assigned to a specific PR by pr_details.id.
   static Future<http.Response> getAllPROrdersByPrId(int prId) async {
     return http.post(
       Uri.parse("${PrimaryConfigData.domainName}:${ApiEndPoints.getAllOrders}"),
@@ -114,7 +114,7 @@ class OrderServices {
         "domain_name": PrimaryConfigData.domainName,
         "user_id": PrimaryConfigData.userId,
         "extras": {
-          "find": {"publicrelation_id": prId}
+          "find": {"pr_details.id": prId}
         }
       }),
       headers: <String, String>{
@@ -441,7 +441,24 @@ class OrderServices {
     );
   }
 
-  static Future<http.Response> updatePROrder(int orderID, int prId) {
+  static Future<http.Response> updatePROrder(
+    int orderID,
+    int prId, {
+    List<Map<String, dynamic>> existingPrDetails = const [],
+  }) {
+    final prDetails = existingPrDetails
+        .map((entry) => Map<String, dynamic>.from(entry))
+        .toList();
+    final existingIndex = prDetails.indexWhere(
+      (entry) => entry['id'].toString() == prId.toString(),
+    );
+    final request = {'id': prId, 'status': 'requested'};
+    if (existingIndex >= 0) {
+      prDetails[existingIndex] = request;
+    } else {
+      prDetails.add(request);
+    }
+
     return http.post(
       Uri.parse("${PrimaryConfigData.domainName}:${ApiEndPoints.updateOrder}"),
       body: jsonEncode({
@@ -449,7 +466,7 @@ class OrderServices {
         "user_id": PrimaryConfigData.userId,
         "payload": {
           "new_value": {
-            "publicrelation_id": prId,
+            "pr_details": prDetails,
           },
           "old_value": {},
         },
@@ -460,6 +477,45 @@ class OrderServices {
       headers: {'Content-Type': 'application/json; charset=UTF-8'},
     );
   }
+
+  static Future<http.Response> updatePROrderStatus(
+    int orderID,
+    int prId,
+    String status, {
+    List<Map<String, dynamic>> existingPrDetails = const [],
+  }) {
+    final prDetails = existingPrDetails
+        .map((entry) => Map<String, dynamic>.from(entry))
+        .toList();
+    final existingIndex = prDetails.indexWhere(
+      (entry) => entry['id'].toString() == prId.toString(),
+    );
+    final update = {'id': prId, 'status': status};
+    if (existingIndex >= 0) {
+      prDetails[existingIndex] = update;
+    } else {
+      prDetails.add(update);
+    }
+
+    return http.post(
+      Uri.parse("${PrimaryConfigData.domainName}:${ApiEndPoints.updateOrder}"),
+      body: jsonEncode({
+        "domain_name": PrimaryConfigData.domainName,
+        "user_id": PrimaryConfigData.userId,
+        "payload": {
+          "new_value": {
+            "pr_details": prDetails,
+          },
+          "old_value": {},
+        },
+        "extras": {
+          "find": {"id": orderID}
+        }
+      }),
+      headers: {'Content-Type': 'application/json; charset=UTF-8'},
+    );
+  }
+
   static Future<http.Response> updatePROrderforChat(
     int orderID,
     bool allowPrChat, {

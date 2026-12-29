@@ -11,12 +11,18 @@ import 'package:flutter/services.dart';
 import 'package:house_of_talent/screens/shared/success_screen.dart';
 import 'package:house_of_talent/services/encryption_service.dart';
 import 'package:house_of_talent/services/user_services.dart';
+import 'package:house_of_talent/widgets/error%20handlers/toast_widget.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/providers/customer_provider.dart';
 import 'package:house_of_talent/providers/image_upload_provider.dart';
+import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/services/otp_services.dart';
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:smart_auth/smart_auth.dart';
 import 'package:house_of_talent/widgets/app_bar_circular_back_leading.dart';
 import 'package:house_of_talent/screens/login_and_registration/register_screen_layout.dart';
 import 'package:house_of_talent/data/india_locations.dart';
@@ -121,18 +127,46 @@ class _RegisterOrganizationScreenState
   final List<Offset?> _signaturePoints = <Offset?>[];
   final List<TextEditingController> _ownerOtpControllers =
       List.generate(5, (_) => TextEditingController());
-  final List<FocusNode> _ownerOtpFocusNodes =
-      List.generate(5, (_) => FocusNode());
+  late final List<FocusNode> _ownerOtpFocusNodes;
   bool _isOwnerOtpSent = false;
   bool _isOwnerOtpVerified = false;
   bool _isOwnerOtpLoading = false;
   String? _verifiedDraftPhoneNumber;
+
+  Timer? _ownerOtpTimer;
+  int _ownerTimerSeconds = 0;
+  bool get _isOwnerTimerRunning => _ownerTimerSeconds > 0;
+  String _lastOwnerOtpPhoneNumber = '';
+  final SmartAuth _smartAuth = SmartAuth.instance;
+
+  final Map<String, String> _errors = {};
+  bool _hasSubmittedStep = false;
 
   @override
   void initState() {
     super.initState();
     _draftLoginId = UserServices.generateLoginID();
     _phoneController.addListener(_onOwnerPhoneChanged);
+
+    _ownerOtpFocusNodes = List.generate(
+      5,
+      (index) => FocusNode(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.backspace &&
+              _ownerOtpControllers[index].text.isEmpty &&
+              index > 0) {
+            _ownerOtpControllers[index - 1].clear();
+            _ownerOtpFocusNodes[index - 1].requestFocus();
+            if (_hasSubmittedStep) {
+              _updateFieldError('otp');
+            }
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+      ),
+    );
     if (widget.loadFromDraft) {
       _loadDraftFromPrefs();
     }
@@ -140,6 +174,8 @@ class _RegisterOrganizationScreenState
 
   @override
   void dispose() {
+    _stopOwnerTimer();
+    _smartAuth.removeUserConsentApiListener();
     _orgNameController.dispose();
     _orgTypeController.dispose();
     _yearController.dispose();
@@ -178,14 +214,361 @@ class _RegisterOrganizationScreenState
 
   void _onOwnerPhoneChanged() {
     _updateOtpButtonState();
-    if (!_isOwnerOtpSent && !_isOwnerOtpVerified) return;
-    setState(() {
+    final currentPhone = _phoneController.text.trim();
+    if (_isOwnerOtpSent &&
+        _lastOwnerOtpPhoneNumber.isNotEmpty &&
+        currentPhone != _lastOwnerOtpPhoneNumber) {
+      _stopOwnerTimer();
+      _smartAuth.removeUserConsentApiListener();
       _isOwnerOtpSent = false;
       _isOwnerOtpVerified = false;
       _passwordController.clear();
       _confirmPasswordController.clear();
       for (final c in _ownerOtpControllers) {
         c.clear();
+      }
+    }
+    if (currentPhone.length != 10) {
+      _errors.remove('otp');
+    }
+    _updateFieldError('phone');
+    setState(() {});
+  }
+
+  void _startOwnerTimer([int seconds = 30]) {
+    _ownerOtpTimer?.cancel();
+    setState(() {
+      _ownerTimerSeconds = seconds;
+    });
+
+    _ownerOtpTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        if (_ownerTimerSeconds > 1) {
+          _ownerTimerSeconds--;
+        } else {
+          _ownerTimerSeconds = 0;
+          timer.cancel();
+        }
+      });
+    });
+  }
+
+  void _stopOwnerTimer() {
+    _ownerOtpTimer?.cancel();
+    _ownerOtpTimer = null;
+    if (mounted) {
+      setState(() {
+        _ownerTimerSeconds = 0;
+      });
+    }
+  }
+
+  Future<void> _listenForSms() async {
+    if (defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+
+    try {
+      await _smartAuth.removeUserConsentApiListener();
+
+      final res = await _smartAuth.getSmsWithUserConsentApi();
+      if (!mounted) return;
+
+      if (res.hasData) {
+        String? code = res.requireData.code;
+        if (code == null || code.trim().length != 5) {
+          final smsBody = res.requireData.sms;
+          code = _extractOtpFromSms(smsBody);
+        }
+
+        if (code != null && code.length == 5) {
+          _applyOwnerOtp(code);
+        }
+      }
+    } catch (e) {
+      debugPrint('Error listening for SMS: $e');
+    }
+  }
+
+  String? _extractOtpFromSms(String sms) {
+    final match = RegExp(r'\b\d{5}\b').firstMatch(sms);
+    if (match != null) {
+      return match.group(0);
+    }
+    final fallback = RegExp(r'\d{5}').firstMatch(sms);
+    if (fallback != null) {
+      return fallback.group(0);
+    }
+    return null;
+  }
+
+  void _applyOwnerOtp(String code) {
+    final digits = code.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return;
+
+    setState(() {
+      for (int i = 0; i < 5; i++) {
+        if (i < digits.length) {
+          _ownerOtpControllers[i].text = digits[i];
+        } else {
+          _ownerOtpControllers[i].clear();
+        }
+      }
+      if (_hasSubmittedStep) {
+        _updateFieldError('otp');
+      } else {
+        _errors.remove('otp');
+      }
+    });
+
+    if (digits.length >= 5 && mounted) {
+      FocusScope.of(context).unfocus();
+    }
+  }
+
+  String? _getFieldError(String fieldKey) {
+    switch (fieldKey) {
+      case 'orgName':
+        final name = _orgNameController.text.trim();
+        if (name.isEmpty) return 'Please enter organization name';
+        if (name.length < 3)
+          return 'Organization name must be at least 3 characters';
+        return null;
+
+      case 'orgType':
+        if (_orgTypeController.text.trim().isEmpty) {
+          return 'Please select organization type';
+        }
+        return null;
+
+      case 'year':
+        if (_yearController.text.trim().isEmpty) {
+          return 'Please select year of establishment';
+        }
+        return null;
+
+      case 'logo':
+        if (_logo == null && (_logoUrl == null || _logoUrl!.isEmpty)) {
+          return 'Please upload organization logo';
+        }
+        return null;
+
+      case 'contactPerson':
+        final name = _contactPersonController.text.trim();
+        if (name.isEmpty) return 'Please enter name';
+        if (name.length < 3) return 'Name must be at least 3 characters';
+        return null;
+
+      case 'designation':
+        if (_designationController.text.trim().isEmpty) {
+          return 'Please enter designation';
+        }
+        return null;
+
+      case 'phone':
+        final phone = _phoneController.text.trim();
+        if (phone.isEmpty) return 'Please enter mobile number';
+        if (phone.length != 10)
+          return 'Please enter a valid 10-digit phone number';
+        if (!_isOwnerOtpVerified && !_isOwnerOtpSent) {
+          return 'Please click Get OTP to verify your mobile number';
+        }
+        return null;
+
+      case 'otp':
+        if (_phoneController.text.trim().length != 10) return null;
+        if (_isOwnerOtpVerified) return null;
+        if (!_isOwnerOtpSent) return null;
+        final otp = _ownerOtpControllers.map((c) => c.text).join();
+        if (otp.isEmpty) return 'Please enter OTP';
+        if (otp.length != 5) return 'Please enter complete 5-digit OTP';
+        return null;
+
+      case 'password':
+        final password = _passwordController.text;
+        if (password.isEmpty) return 'Please enter password';
+        if (password.length < 6)
+          return 'Password must be at least 6 characters';
+        return null;
+
+      case 'confirmPassword':
+        final confirmPassword = _confirmPasswordController.text;
+        if (confirmPassword.isEmpty) return 'Please confirm password';
+        if (confirmPassword != _passwordController.text) {
+          return 'Passwords do not match';
+        }
+        return null;
+
+      case 'email':
+        final email = _emailController.text.trim();
+        if (email.isEmpty) return 'Please enter organization email';
+        final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+        if (!emailRegex.hasMatch(email))
+          return 'Please enter a valid email address';
+        return null;
+
+      case 'ownerEmail':
+        final ownerEmail = _ownerEmailController.text.trim();
+        if (ownerEmail.isNotEmpty) {
+          final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+          if (!emailRegex.hasMatch(ownerEmail)) {
+            return 'Please enter a valid email address';
+          }
+        }
+        return null;
+
+      case 'ownerIdProof':
+        if (_ownerIdProof == null &&
+            (_ownerIdProofUrl == null || _ownerIdProofUrl!.isEmpty)) {
+          return 'Please upload owner ID proof';
+        }
+        return null;
+
+      case 'addressLine1':
+        if (_addressLine1Controller.text.trim().isEmpty) {
+          return 'Please enter address line 1';
+        }
+        return null;
+
+      case 'state':
+        if (_stateController.text.trim().isEmpty) {
+          return 'Please select state';
+        }
+        return null;
+
+      case 'city':
+        if (_cityController.text.trim().isEmpty) {
+          return 'Please select city';
+        }
+        return null;
+
+      case 'pincode':
+        final pincode = _pincodeController.text.trim();
+        if (pincode.isEmpty) return 'Please enter pincode';
+        if (pincode.length != 6) return 'Please enter a valid 6-digit pincode';
+        return null;
+
+      case 'pan':
+        final pan = _panController.text.trim();
+        if (pan.isEmpty) return 'Please enter PAN number';
+        if (!_isValidPan(pan)) return 'Please enter a valid PAN number';
+        return null;
+
+      case 'gst':
+        final gst = _gstController.text.trim();
+        if (gst.isEmpty) return 'Please enter GST number';
+        if (!_isValidGst(gst)) return 'Please enter a valid GST number';
+        return null;
+
+      case 'bankName':
+        if (_bankNameController.text.trim().isEmpty) {
+          return 'Please enter bank name';
+        }
+        return null;
+
+      case 'accountNumber':
+        final acc = _accountNumberController.text.trim();
+        if (acc.isEmpty) return 'Please enter account number';
+        if (acc.length < 9) return 'Please enter a valid account number';
+        return null;
+
+      case 'ifsc':
+        final ifsc = _ifscController.text.trim();
+        if (ifsc.isEmpty) return 'Please enter IFSC code';
+        if (!_isValidIfsc(ifsc)) return 'Please enter a valid IFSC code';
+        return null;
+
+      case 'productionTypes':
+        if (_selectedProductionTypes.isEmpty) {
+          return 'Please select at least one production type';
+        }
+        return null;
+
+      case 'servicesOffered':
+        if (_selectedServicesOffered.isEmpty) {
+          return 'Please select at least one service offered';
+        }
+        return null;
+
+      case 'panCardCopy':
+        if (_panCardCopy == null &&
+            (_panCardCopyUrl == null || _panCardCopyUrl!.isEmpty)) {
+          return 'Please upload PAN card copy';
+        }
+        return null;
+
+      case 'aadharCardCopy':
+        if (_aadharCardCopy == null &&
+            (_aadharCardCopyUrl == null || _aadharCardCopyUrl!.isEmpty)) {
+          return 'Please upload Aadhar card copy';
+        }
+        return null;
+
+      case 'businessRegistrationProof':
+        if (_businessRegistrationProof == null &&
+            (_businessRegistrationProofUrl == null ||
+                _businessRegistrationProofUrl!.isEmpty)) {
+          return 'Please upload business registration proof';
+        }
+        return null;
+
+      case 'addressProof':
+        if (_addressProof == null &&
+            (_addressProofUrl == null || _addressProofUrl!.isEmpty)) {
+          return 'Please upload address proof';
+        }
+        return null;
+
+      case 'cancelledCheque':
+        if (_cancelledCheque == null &&
+            (_cancelledChequeUrl == null || _cancelledChequeUrl!.isEmpty)) {
+          return 'Please upload cancelled cheque';
+        }
+        return null;
+
+      case 'declarationName':
+        final name = _declarationNameController.text.trim();
+        if (name.isEmpty) return 'Please enter your full name';
+        if (name.length < 3) return 'Name must be at least 3 characters';
+        return null;
+
+      case 'signature':
+        if (!_hasSignature) {
+          return 'Please sign above using your finger';
+        }
+        return null;
+
+      default:
+        return null;
+    }
+  }
+
+  void _updateFieldError(String fieldKey) {
+    if (!_hasSubmittedStep) return;
+    setState(() {
+      final error = _getFieldError(fieldKey);
+      if (error == null) {
+        _errors.remove(fieldKey);
+      } else {
+        _errors[fieldKey] = error;
+      }
+
+      if (fieldKey == 'password' &&
+          _confirmPasswordController.text.isNotEmpty) {
+        final confirmError = _getFieldError('confirmPassword');
+        if (confirmError == null) {
+          _errors.remove('confirmPassword');
+        } else {
+          _errors['confirmPassword'] = confirmError;
+        }
+      }
+
+      if (fieldKey == 'phone') {
+        _errors.remove('otp');
       }
     });
   }
@@ -197,6 +580,7 @@ class _RegisterOrganizationScreenState
     setState(() {
       _logo = image;
       _logoUrl = null;
+      _errors.remove('logo');
     });
   }
 
@@ -207,6 +591,7 @@ class _RegisterOrganizationScreenState
     setState(() {
       _ownerIdProof = image;
       _ownerIdProofUrl = null;
+      _errors.remove('ownerIdProof');
     });
   }
 
@@ -235,6 +620,7 @@ class _RegisterOrganizationScreenState
     if (picked != null && mounted) {
       setState(() {
         _yearController.text = picked.year.toString();
+        _errors.remove('year');
       });
     }
   }
@@ -486,16 +872,50 @@ class _RegisterOrganizationScreenState
   Future<void> _onNextTap() async {
     if (_isSubmitting) return;
 
+    _hasSubmittedStep = true;
+    _errors.remove('submit');
+
     if (!_validateCurrentStep()) {
-      _showValidationMessage();
+      if (_currentStep == 1) {
+        if (!_isOwnerOtpVerified && !_isOwnerOtpSent) {
+          _showError('Please click Get OTP to verify your mobile number');
+          AppMessenger.showSnackBar(
+            context,
+            const HOTSnackbarWidget(
+              displayText: 'Please click Get OTP to verify your mobile number',
+            ).errorSnackbar(),
+          );
+        } else if (!_isOwnerOtpVerified) {
+          final otp = _ownerOtpControllers.map((c) => c.text).join();
+          if (otp.isEmpty) {
+            _showError('Please enter OTP');
+            AppMessenger.showSnackBar(
+              context,
+              const HOTSnackbarWidget(
+                displayText: 'Please enter OTP',
+              ).errorSnackbar(),
+            );
+          } else if (otp.length != 5) {
+            _showError('Please enter complete 5-digit OTP');
+            AppMessenger.showSnackBar(
+              context,
+              const HOTSnackbarWidget(
+                displayText: 'Please enter complete 5-digit OTP',
+              ).errorSnackbar(),
+            );
+          }
+        }
+      }
       return;
     }
 
     if (_currentStep == 1) {
-      final otpVerified = await _verifyOwnerOtp();
-      if (!otpVerified) return;
+      if (!_isOwnerOtpVerified) {
+        final otpVerified = await _verifyOwnerOtp();
+        if (!otpVerified) return;
+      }
       if (!_isPasswordSectionValid()) {
-        _showValidationMessage();
+        _validateCurrentStep();
         return;
       }
     }
@@ -657,6 +1077,8 @@ class _RegisterOrganizationScreenState
         _currentStep++;
         _isSubmitting = false;
         _uploadStatusText = '';
+        _hasSubmittedStep = false;
+        _errors.clear();
       });
       return;
     }
@@ -719,10 +1141,11 @@ class _RegisterOrganizationScreenState
       return;
     }
 
-    debugPrint(
-      'Register organization payload by pages:\n'
-      '${const JsonEncoder.withIndent('  ').convert(finalPayload)}',
-    );
+    HttpLogger.logEvent(
+        'RegisterOrg.submit', 'Final registration payload built', {
+      'domain_name': PrimaryConfigData.domainName,
+      'payload': finalPayload,
+    });
 
     setState(() {
       _uploadStatusText = 'Creating customer...';
@@ -731,6 +1154,8 @@ class _RegisterOrganizationScreenState
     final customerData = await ref
         .read(loginProvider.notifier)
         .createCustomer({"create_customer": finalPayload});
+    HttpLogger.logEvent(
+        'RegisterOrg.submit', 'createCustomer result', customerData);
 
     if (customerData.isEmpty) {
       _showError('Something went wrong while creating your account');
@@ -865,46 +1290,6 @@ class _RegisterOrganizationScreenState
     return password == confirmPassword;
   }
 
-  void _showValidationMessage() {
-    if (_currentStep == 1 && _isOwnerOtpVerified) {
-      final password = _passwordController.text.trim();
-      final confirmPassword = _confirmPasswordController.text.trim();
-      if (password.isEmpty || confirmPassword.isEmpty) {
-        _showError('Please enter password and confirm password');
-        return;
-      }
-      if (!_isStrongPassword(password)) {
-        _showError('Password must be at least 6 characters');
-        return;
-      }
-      if (password != confirmPassword) {
-        _showError('Password and confirm password do not match');
-        return;
-      }
-    }
-    if (_currentStep == 3 && !_isValidPan(_panController.text.trim())) {
-      _showError('Please enter a valid PAN number');
-      return;
-    }
-    if (_currentStep == 3 && !_isValidGst(_gstController.text.trim())) {
-      _showError('Please enter a valid GST number');
-      return;
-    }
-    if (_currentStep == 3 && !_isValidIfsc(_ifscController.text.trim())) {
-      _showError('Please enter a valid IFSC code');
-      return;
-    }
-    AppMessenger.showSnackBar(context, 
-      const SnackBar(
-        content: Text(
-          'Please fill all details',
-          style: TextStyle(color: Colors.white),
-        ),
-        backgroundColor: Colors.red,
-      ),
-    );
-  }
-
   Future<void> _sendOwnerOtp() async {
     setState(() {
       _isOwnerOtpLoading = true;
@@ -913,9 +1298,8 @@ class _RegisterOrganizationScreenState
     if (_phoneController.text.trim().length != 10) {
       setState(() {
         _isOwnerOtpLoading = false;
+        _errors['phone'] = 'Please enter a valid 10-digit phone number';
       });
-
-      _showError('Please enter a valid 10-digit phone number');
       return;
     }
 
@@ -925,9 +1309,8 @@ class _RegisterOrganizationScreenState
     if (exists) {
       setState(() {
         _isOwnerOtpLoading = false;
+        _errors['phone'] = 'User already exists with this number.';
       });
-
-      _showError('User already exists with this number.');
       return;
     }
 
@@ -935,20 +1318,38 @@ class _RegisterOrganizationScreenState
       final result =
           await OtpServices.generateOtp(_phoneController.text.trim());
       final response = jsonDecode(result.body);
+      HttpLogger.logEvent('RegisterOrg.sendOwnerOtp', 'Parsed OTP response', {
+        'status_code': result.statusCode,
+        'response': response,
+      });
       if (response['success'] == 1) {
         setState(() {
           _isOwnerOtpSent = true;
           _isOwnerOtpVerified = false;
+          _errors.remove('phone');
+          _errors.remove('otp');
+          _lastOwnerOtpPhoneNumber = _phoneController.text.trim();
           for (final c in _ownerOtpControllers) {
             c.clear();
           }
         });
+        if (_ownerOtpFocusNodes.isNotEmpty) {
+          _ownerOtpFocusNodes[0].requestFocus();
+        }
+        _startOwnerTimer(30);
+        _listenForSms();
         _showInfo('OTP sent successfully');
       } else {
-        _showError(response['message'] ?? 'Failed to send OTP');
+        setState(() {
+          _errors['otp'] = response['message'] ?? 'Failed to send OTP';
+        });
       }
-    } catch (_) {
-      _showError('Error sending OTP');
+    } catch (e, st) {
+      HttpLogger.logEvent(
+          'RegisterOrg.sendOwnerOtp', 'Send OTP failed: $e\n$st');
+      setState(() {
+        _errors['otp'] = 'Error sending OTP';
+      });
     } finally {
       if (mounted) {
         setState(() {
@@ -959,15 +1360,61 @@ class _RegisterOrganizationScreenState
   }
 
   void _onOwnerOtpChanged(int index, String value) {
-    if (value.isNotEmpty && index < 4) {
-      _ownerOtpFocusNodes[index + 1].requestFocus();
-    } else if (value.isEmpty && index > 0) {
-      _ownerOtpFocusNodes[index - 1].requestFocus();
+    if (value.isEmpty) {
+      if (index > 0) {
+        _ownerOtpFocusNodes[index - 1].requestFocus();
+      }
+      if (_hasSubmittedStep) {
+        _updateFieldError('otp');
+      }
+      return;
     }
+
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+
+    // Handle paste or auto-fill of multiple digits
+    if (digits.length > 1) {
+      if (digits.length >= 5) {
+        _applyOwnerOtp(digits.substring(0, 5));
+        return;
+      } else {
+        for (int i = 0; i < digits.length && (index + i) < 5; i++) {
+          _ownerOtpControllers[index + i].text = digits[i];
+        }
+        final nextIndex = (index + digits.length).clamp(0, 4);
+        _ownerOtpFocusNodes[nextIndex].requestFocus();
+        if (_hasSubmittedStep) {
+          _updateFieldError('otp');
+        }
+        return;
+      }
+    }
+
+    // Single digit manual entry
+    if (digits.isNotEmpty) {
+      _ownerOtpControllers[index].text = digits[digits.length - 1];
+      _ownerOtpControllers[index].selection =
+          const TextSelection.collapsed(offset: 1);
+      if (index < 4) {
+        _ownerOtpFocusNodes[index + 1].requestFocus();
+      } else {
+        _ownerOtpFocusNodes[index].unfocus();
+      }
+    }
+
     if (_isOwnerOtpVerified) {
       setState(() {
         _isOwnerOtpVerified = false;
       });
+    }
+
+    if (_hasSubmittedStep) {
+      _updateFieldError('otp');
+    } else {
+      final currentOtp = _ownerOtpControllers.map((c) => c.text).join();
+      if (currentOtp.length == 5) {
+        setState(() => _errors.remove('otp'));
+      }
     }
   }
 
@@ -989,13 +1436,17 @@ class _RegisterOrganizationScreenState
     }
 
     if (!_isOwnerOtpSent) {
-      _showError('Please get OTP for mobile number verification');
+      setState(() {
+        _errors['otp'] = 'Please get OTP for mobile number verification';
+      });
       return false;
     }
 
     final ownerOtp = _ownerOtpControllers.map((c) => c.text).join();
     if (ownerOtp.length != 5) {
-      _showError('Please enter the complete OTP');
+      setState(() {
+        _errors['otp'] = 'Please enter complete 5-digit OTP';
+      });
       return false;
     }
 
@@ -1009,18 +1460,32 @@ class _RegisterOrganizationScreenState
         ownerOtp,
       );
       final response = jsonDecode(result.body);
+      HttpLogger.logEvent(
+          'RegisterOrg.verifyOwnerOtp', 'Parsed verify-OTP response', {
+        'status_code': result.statusCode,
+        'response': response,
+      });
       if (response['success'] == 1) {
+        _stopOwnerTimer();
+        _smartAuth.removeUserConsentApiListener();
         setState(() {
           _isOwnerOtpVerified = true;
           _verifiedDraftPhoneNumber = currentPhone;
+          _errors.remove('otp');
         });
         _showInfo('OTP verified successfully');
         return true;
       }
-      _showError(response['message'] ?? 'Invalid OTP. Please try again');
+      setState(() {
+        _errors['otp'] = response['message'] ?? 'Invalid OTP. Please try again';
+      });
       return false;
-    } catch (_) {
-      _showError('OTP verification failed');
+    } catch (e, st) {
+      HttpLogger.logEvent(
+          'RegisterOrg.verifyOwnerOtp', 'Verify OTP failed: $e\n$st');
+      setState(() {
+        _errors['otp'] = 'OTP verification failed';
+      });
       return false;
     } finally {
       if (mounted) {
@@ -1032,71 +1497,79 @@ class _RegisterOrganizationScreenState
   }
 
   void _showError(String message) {
-    AppMessenger.showSnackBar(context, 
-      SnackBar(
-        content: Text(message, style: const TextStyle(color: Colors.white)),
-        backgroundColor: Colors.red,
-      ),
-    );
+    if (!mounted) return;
+    setState(() {
+      _errors['submit'] = message;
+    });
   }
 
   void _showInfo(String message) {
-    AppMessenger.showSnackBar(context, 
+    AppMessenger.showSnackBar(
+      context,
       SnackBar(
         content: Text(message),
         backgroundColor: Colors.green,
-        duration: Duration(seconds: 1),
+        duration: const Duration(seconds: 1),
       ),
     );
   }
 
   bool _validateCurrentStep() {
+    List<String> fields;
     switch (_currentStep) {
       case 0:
-        return !_isEmpty(_orgNameController) &&
-            !_isEmpty(_orgTypeController) &&
-            !_isEmpty(_yearController) &&
-            // !_isEmpty(_registrationNumberController) &&
-            (_logo != null || (_logoUrl?.isNotEmpty ?? false));
+        fields = ['orgName', 'orgType', 'year', 'logo'];
+        break;
       case 1:
-        return !_isEmpty(_contactPersonController) &&
-            !_isEmpty(_designationController) &&
-            _phoneController.text.trim().length == 10 &&
-            !_isEmpty(_emailController) &&
-            _isPasswordSectionValid() &&
-            (_ownerIdProof != null || (_ownerIdProofUrl?.isNotEmpty ?? false));
+        fields = [
+          'contactPerson',
+          'designation',
+          'phone',
+          'otp',
+          'password',
+          'confirmPassword',
+          'email',
+          'ownerEmail',
+          'ownerIdProof',
+        ];
+        break;
       case 2:
-        return !_isEmpty(_addressLine1Controller) &&
-            !_isEmpty(_cityController) &&
-            !_isEmpty(_stateController) &&
-            !_isEmpty(_pincodeController) &&
-            _pincodeController.text.trim().length == 6;
+        fields = ['addressLine1', 'state', 'city', 'pincode'];
+        break;
       case 3:
-        return !_isEmpty(_panController) &&
-            _isValidPan(_panController.text.trim()) &&
-            !_isEmpty(_gstController) &&
-            _isValidGst(_gstController.text.trim()) &&
-            !_isEmpty(_bankNameController) &&
-            !_isEmpty(_accountNumberController) &&
-            !_isEmpty(_ifscController) &&
-            _isValidIfsc(_ifscController.text.trim());
+        fields = ['pan', 'gst', 'bankName', 'accountNumber', 'ifsc'];
+        break;
       case 4:
-        return _selectedProductionTypes.isNotEmpty &&
-            _selectedServicesOffered.isNotEmpty;
+        fields = ['productionTypes', 'servicesOffered'];
+        break;
       case 5:
-        return (_panCardCopy != null ||
-                (_panCardCopyUrl?.isNotEmpty ?? false)) &&
-            (_aadharCardCopy != null ||
-                (_aadharCardCopyUrl?.isNotEmpty ?? false)) &&
-            (_businessRegistrationProof != null ||
-                (_businessRegistrationProofUrl?.isNotEmpty ?? false)) &&
-            (_addressProof != null ||
-                (_addressProofUrl?.isNotEmpty ?? false)) &&
-            (_cancelledCheque != null ||
-                (_cancelledChequeUrl?.isNotEmpty ?? false));
+        fields = [
+          'panCardCopy',
+          'aadharCardCopy',
+          'businessRegistrationProof',
+          'addressProof',
+          'cancelledCheque',
+        ];
+        break;
       default:
-        return !_isEmpty(_declarationNameController) && _hasSignature;
+        fields = ['declarationName', 'signature'];
+        break;
     }
+
+    final Map<String, String> stepErrors = {};
+    for (final field in fields) {
+      final error = _getFieldError(field);
+      if (error != null) {
+        stepErrors[field] = error;
+      }
+    }
+
+    setState(() {
+      _errors.clear();
+      _errors.addAll(stepErrors);
+    });
+
+    return stepErrors.isEmpty;
   }
 
   bool get _hasSignature {
@@ -1177,6 +1650,8 @@ class _RegisterOrganizationScreenState
     if (_currentStep > 0) {
       setState(() {
         _currentStep--;
+        _hasSubmittedStep = false;
+        _errors.clear();
       });
       return false;
     }
@@ -1307,6 +1782,22 @@ class _RegisterOrganizationScreenState
                       ),
                     ),
                     SizedBox(height: screenHeight * 0.01),
+                    if (_errors['submit'] != null) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Center(
+                          child: Text(
+                            _errors['submit']!,
+                            style: const TextStyle(
+                              color: Colors.redAccent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
                     SizedBox(
                       width: double.infinity,
                       height: screenHeight * 0.07,
@@ -1320,7 +1811,8 @@ class _RegisterOrganizationScreenState
                                   SizedBox(
                                     width: screenWidth * 0.045,
                                     height: screenWidth * 0.045,
-                                    child: const GradientCircularProgressIndicator(
+                                    child:
+                                        const GradientCircularProgressIndicator(
                                       strokeWidth: 2.5,
                                     ),
                                   ),
@@ -1392,6 +1884,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Organization / Production House Name', screenWidth),
             _buildTextField(
               controller: _orgNameController,
+              errorKey: 'orgName',
               imagePath: 'assets/images/profileicon.png',
               hintText: 'enter organization name',
               screenWidth: screenWidth,
@@ -1406,6 +1899,7 @@ class _RegisterOrganizationScreenState
               child: AbsorbPointer(
                 child: _buildTextField(
                   controller: _yearController,
+                  errorKey: 'year',
                   imagePath: 'assets/images/yearlogo.png',
                   hintText: 'YYYY',
                   screenWidth: screenWidth,
@@ -1425,10 +1919,12 @@ class _RegisterOrganizationScreenState
             Row(
               children: [
                 _buildUploadBox(
-                    screenWidth: screenWidth,
-                    selected: _logo != null || (_logoUrl?.isNotEmpty ?? false),
-                    isUploaded: _logoUrl != null && _logoUrl!.isNotEmpty,
-                    onTap: _pickLogo),
+                  screenWidth: screenWidth,
+                  selected: _logo != null || (_logoUrl?.isNotEmpty ?? false),
+                  isUploaded: _logoUrl != null && _logoUrl!.isNotEmpty,
+                  errorText: _errors['logo'],
+                  onTap: _pickLogo,
+                ),
               ],
             ),
           ],
@@ -1439,6 +1935,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Name', screenWidth),
             _buildTextField(
               controller: _contactPersonController,
+              errorKey: 'contactPerson',
               imagePath: 'assets/images/profileicon.png',
               hintText: 'Enter Name',
               screenWidth: screenWidth,
@@ -1447,6 +1944,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Designation', screenWidth),
             _buildTextField(
               controller: _designationController,
+              errorKey: 'designation',
               imagePath: 'assets/images/designationicon.png',
               hintText: 'ceo / manager...',
               screenWidth: screenWidth,
@@ -1454,10 +1952,12 @@ class _RegisterOrganizationScreenState
             SizedBox(height: screenWidth * 0.05),
             _buildLabel('Mobile number', screenWidth),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: _buildTextField(
                     controller: _phoneController,
+                    errorKey: 'phone',
                     imagePath: 'assets/images/phoneicon.png',
                     hintText: 'Enter Mobile Number',
                     screenWidth: screenWidth,
@@ -1469,36 +1969,55 @@ class _RegisterOrganizationScreenState
                     ],
                   ),
                 ),
-                if (_phoneController.text.trim().length == 10) ...[
+                if (_phoneController.text.trim().length == 10 &&
+                    !_isOwnerOtpVerified) ...[
                   SizedBox(width: screenWidth * 0.02),
-                  GestureDetector(
-                    onTap: _isOwnerOtpLoading ? null : _sendOwnerOtp,
-                    child: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: screenWidth * 0.035,
-                        vertical: screenWidth * 0.025,
-                      ),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: AppColors.rainbowAccent),
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: _isOwnerOtpLoading
-                          ? SizedBox(
-                              width: screenWidth * 0.04,
-                              height: screenWidth * 0.04,
-                              child: const GradientCircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : GradientColorize(
-                            child: Text(
-                              _isOwnerOtpSent ? 'Resend OTP' : 'Get OTP',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: registerFont(screenWidth, 0.03,
-                                    maxOnTablet: 16),
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: GestureDetector(
+                      onTap: (_isOwnerOtpLoading ||
+                              _isOwnerTimerRunning ||
+                              _isOwnerOtpVerified)
+                          ? null
+                          : _sendOwnerOtp,
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: screenWidth * 0.035,
+                          vertical: screenWidth * 0.025,
+                        ),
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color:
+                                (!_isOwnerTimerRunning && !_isOwnerOtpVerified)
+                                    ? AppColors.rainbowAccent
+                                    : Colors.grey,
                           ),
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: _isOwnerOtpLoading
+                            ? SizedBox(
+                                width: screenWidth * 0.04,
+                                height: screenWidth * 0.04,
+                                child: const GradientCircularProgressIndicator(
+                                    strokeWidth: 2),
+                              )
+                            : Text(
+                                _isOwnerTimerRunning
+                                    ? '${_ownerTimerSeconds}s'
+                                    : (_isOwnerOtpSent
+                                        ? 'Resend OTP'
+                                        : 'Get OTP'),
+                                style: TextStyle(
+                                  color: (!_isOwnerTimerRunning &&
+                                          !_isOwnerOtpVerified)
+                                      ? AppColors.rainbowAccent
+                                      : Colors.grey,
+                                  fontSize: registerFont(screenWidth, 0.03,
+                                      maxOnTablet: 16),
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                      ),
                     ),
                   ),
                 ],
@@ -1516,14 +2035,21 @@ class _RegisterOrganizationScreenState
                     height: otpExtent,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.white30),
+                      border: Border.all(
+                        color: _errors['otp'] != null
+                            ? Colors.redAccent
+                            : Colors.white30,
+                      ),
                     ),
                     child: TextField(
                       controller: _ownerOtpControllers[index],
                       focusNode: _ownerOtpFocusNodes[index],
-                      maxLength: 1,
                       textAlign: TextAlign.center,
                       keyboardType: TextInputType.number,
+                      autofillHints: const [AutofillHints.oneTimeCode],
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
                       style: TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
@@ -1539,8 +2065,21 @@ class _RegisterOrganizationScreenState
                   );
                 }),
               ),
-              SizedBox(height: screenWidth * 0.02),
-              if (_isOwnerOtpVerified)
+              if (_errors['otp'] != null) ...[
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Text(
+                    _errors['otp']!,
+                    style: const TextStyle(
+                      color: Colors.redAccent,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+              if (_isOwnerOtpVerified) ...[
+                SizedBox(height: screenWidth * 0.02),
                 Text(
                   'Mobile number verified',
                   style: TextStyle(
@@ -1549,11 +2088,13 @@ class _RegisterOrganizationScreenState
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+              ],
             ],
             SizedBox(height: screenWidth * 0.05),
             _buildLabel('Password', screenWidth),
             _buildTextField(
               controller: _passwordController,
+              errorKey: 'password',
               imagePath: 'assets/images/fieldicon.png',
               hintText: 'Enter password',
               screenWidth: screenWidth,
@@ -1576,6 +2117,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Confirm Password', screenWidth),
             _buildTextField(
               controller: _confirmPasswordController,
+              errorKey: 'confirmPassword',
               imagePath: 'assets/images/fieldicon.png',
               hintText: 'Confirm password',
               screenWidth: screenWidth,
@@ -1598,6 +2140,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Organization Email ID', screenWidth),
             _buildTextField(
               controller: _emailController,
+              errorKey: 'email',
               imagePath: 'assets/images/mailicon.png',
               hintText: 'Enter Org Email',
               screenWidth: screenWidth,
@@ -1607,6 +2150,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Owner Email ID (optional)', screenWidth),
             _buildTextField(
               controller: _ownerEmailController,
+              errorKey: 'ownerEmail',
               imagePath: 'assets/images/mailicon.png',
               hintText: 'Enter Own Email',
               screenWidth: screenWidth,
@@ -1617,12 +2161,14 @@ class _RegisterOrganizationScreenState
             Row(
               children: [
                 _buildUploadBox(
-                    screenWidth: screenWidth,
-                    selected: _ownerIdProof != null ||
-                        (_ownerIdProofUrl?.isNotEmpty ?? false),
-                    isUploaded: _ownerIdProofUrl != null &&
-                        _ownerIdProofUrl!.isNotEmpty,
-                    onTap: _pickOwnerIdProof),
+                  screenWidth: screenWidth,
+                  selected: _ownerIdProof != null ||
+                      (_ownerIdProofUrl?.isNotEmpty ?? false),
+                  isUploaded:
+                      _ownerIdProofUrl != null && _ownerIdProofUrl!.isNotEmpty,
+                  errorText: _errors['ownerIdProof'],
+                  onTap: _pickOwnerIdProof,
+                ),
               ],
             ),
           ],
@@ -1633,6 +2179,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Address Line 1', screenWidth),
             _buildTextField(
               controller: _addressLine1Controller,
+              errorKey: 'addressLine1',
               imagePath: 'assets/images/addressicon.png',
               hintText: 'building name, street',
               screenWidth: screenWidth,
@@ -1660,11 +2207,16 @@ class _RegisterOrganizationScreenState
                     state: picked,
                     city: _cityController.text.trim(),
                   );
+                  _errors.remove('state');
+                  if (_cityController.text.trim().isNotEmpty) {
+                    _errors.remove('city');
+                  }
                 });
               },
               child: AbsorbPointer(
                 child: _buildTextField(
                   controller: _stateController,
+                  errorKey: 'state',
                   imagePath: 'assets/images/cityicon.png',
                   hintText: 'Select state',
                   screenWidth: screenWidth,
@@ -1688,11 +2240,15 @@ class _RegisterOrganizationScreenState
                         selected: _cityController.text.trim(),
                       );
                       if (picked == null) return;
-                      setState(() => _cityController.text = picked);
+                      setState(() {
+                        _cityController.text = picked;
+                        _errors.remove('city');
+                      });
                     },
               child: AbsorbPointer(
                 child: _buildTextField(
                   controller: _cityController,
+                  errorKey: 'city',
                   imagePath: 'assets/images/cityicon.png',
                   hintText: _stateController.text.trim().isEmpty
                       ? 'Select state first'
@@ -1710,6 +2266,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Pincode', screenWidth),
             _buildTextField(
               controller: _pincodeController,
+              errorKey: 'pincode',
               imagePath: 'assets/images/locationicon.png',
               hintText: '6-digit pincode',
               screenWidth: screenWidth,
@@ -1727,6 +2284,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('PAN Number', screenWidth),
             _buildTextField(
               controller: _panController,
+              errorKey: 'pan',
               imagePath: 'assets/images/panicon.png',
               hintText: 'ABCDE1234F',
               screenWidth: screenWidth,
@@ -1739,6 +2297,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('GST Number', screenWidth),
             _buildTextField(
               controller: _gstController,
+              errorKey: 'gst',
               imagePath: 'assets/images/gsticon.png',
               hintText: '22ABCDE1234F1Z5',
               screenWidth: screenWidth,
@@ -1751,6 +2310,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Bank Name', screenWidth),
             _buildTextField(
               controller: _bankNameController,
+              errorKey: 'bankName',
               imagePath: 'assets/images/orgicon.png',
               hintText: 'Enter bank name',
               screenWidth: screenWidth,
@@ -1759,6 +2319,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('Account Number', screenWidth),
             _buildTextField(
               controller: _accountNumberController,
+              errorKey: 'accountNumber',
               imagePath: 'assets/images/gsticon.png',
               hintText: 'Enter account number',
               screenWidth: screenWidth,
@@ -1772,6 +2333,7 @@ class _RegisterOrganizationScreenState
             _buildLabel('IFSC Code', screenWidth),
             _buildTextField(
               controller: _ifscController,
+              errorKey: 'ifsc',
               imagePath: 'assets/images/panicon.png',
               hintText: 'ABCD0123456',
               screenWidth: screenWidth,
@@ -1813,14 +2375,25 @@ class _RegisterOrganizationScreenState
                       } else {
                         _selectedProductionTypes.add(option);
                       }
+                      _updateFieldError('productionTypes');
                     });
                   },
                 ),
               )
               .toList(),
         ),
+        if (_errors['productionTypes'] != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['productionTypes']!,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
         SizedBox(height: screenWidth * 0.06),
-        Divider(color: Colors.white24, thickness: 1),
+        const Divider(color: Colors.white24, thickness: 1),
         SizedBox(height: screenWidth * 0.04),
         _buildLabel('Services Offered', screenWidth),
         SizedBox(height: screenWidth * 0.02),
@@ -1840,12 +2413,23 @@ class _RegisterOrganizationScreenState
                       } else {
                         _selectedServicesOffered.add(option);
                       }
+                      _updateFieldError('servicesOffered');
                     });
                   },
                 ),
               )
               .toList(),
         ),
+        if (_errors['servicesOffered'] != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['servicesOffered']!,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1861,9 +2445,11 @@ class _RegisterOrganizationScreenState
               _panCardCopy != null || (_panCardCopyUrl?.isNotEmpty ?? false),
           isUploaded: _panCardCopyUrl != null && _panCardCopyUrl!.isNotEmpty,
           uploadedFileName: _panCardCopy?.name,
+          errorText: _errors['panCardCopy'],
           onTap: () => _pickDocument((file) {
             _panCardCopy = file;
             _panCardCopyUrl = null;
+            _errors.remove('panCardCopy');
           }),
         ),
         SizedBox(height: screenWidth * 0.04),
@@ -1875,9 +2461,11 @@ class _RegisterOrganizationScreenState
           isUploaded:
               _aadharCardCopyUrl != null && _aadharCardCopyUrl!.isNotEmpty,
           uploadedFileName: _aadharCardCopy?.name,
+          errorText: _errors['aadharCardCopy'],
           onTap: () => _pickDocument((file) {
             _aadharCardCopy = file;
             _aadharCardCopyUrl = null;
+            _errors.remove('aadharCardCopy');
           }),
         ),
         SizedBox(height: screenWidth * 0.04),
@@ -1889,9 +2477,11 @@ class _RegisterOrganizationScreenState
           isUploaded: _businessRegistrationProofUrl != null &&
               _businessRegistrationProofUrl!.isNotEmpty,
           uploadedFileName: _businessRegistrationProof?.name,
+          errorText: _errors['businessRegistrationProof'],
           onTap: () => _pickDocument((file) {
             _businessRegistrationProof = file;
             _businessRegistrationProofUrl = null;
+            _errors.remove('businessRegistrationProof');
           }),
         ),
         SizedBox(height: screenWidth * 0.04),
@@ -1902,9 +2492,11 @@ class _RegisterOrganizationScreenState
               _addressProof != null || (_addressProofUrl?.isNotEmpty ?? false),
           isUploaded: _addressProofUrl != null && _addressProofUrl!.isNotEmpty,
           uploadedFileName: _addressProof?.name,
+          errorText: _errors['addressProof'],
           onTap: () => _pickDocument((file) {
             _addressProof = file;
             _addressProofUrl = null;
+            _errors.remove('addressProof');
           }),
         ),
         SizedBox(height: screenWidth * 0.04),
@@ -1916,9 +2508,11 @@ class _RegisterOrganizationScreenState
           isUploaded:
               _cancelledChequeUrl != null && _cancelledChequeUrl!.isNotEmpty,
           uploadedFileName: _cancelledCheque?.name,
+          errorText: _errors['cancelledCheque'],
           onTap: () => _pickDocument((file) {
             _cancelledCheque = file;
             _cancelledChequeUrl = null;
+            _errors.remove('cancelledCheque');
           }),
         ),
       ],
@@ -1942,6 +2536,7 @@ class _RegisterOrganizationScreenState
         _buildLabel('Full Name', screenWidth),
         _buildTextField(
           controller: _declarationNameController,
+          errorKey: 'declarationName',
           imagePath: 'assets/images/profileicon.png',
           hintText: 'Enter your full name',
           screenWidth: screenWidth,
@@ -1952,8 +2547,14 @@ class _RegisterOrganizationScreenState
           width: double.infinity,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            color: Colors.white.withOpacity(0.06),
-            border: Border.all(color: Colors.white24),
+            color: _errors['signature'] != null
+                ? Colors.redAccent.withOpacity(0.06)
+                : Colors.white.withOpacity(0.06),
+            border: Border.all(
+              color: _errors['signature'] != null
+                  ? Colors.redAccent
+                  : Colors.white24,
+            ),
           ),
           child: GestureDetector(
             onPanStart: (details) {
@@ -1961,6 +2562,7 @@ class _RegisterOrganizationScreenState
                 _signatureImageUrl = null;
                 _signatureImageBase64 = null;
                 _signaturePoints.add(details.localPosition);
+                _errors.remove('signature');
               });
             },
             onPanUpdate: (details) {
@@ -1968,11 +2570,13 @@ class _RegisterOrganizationScreenState
                 _signatureImageUrl = null;
                 _signatureImageBase64 = null;
                 _signaturePoints.add(details.localPosition);
+                _errors.remove('signature');
               });
             },
             onPanEnd: (_) {
               setState(() {
                 _signaturePoints.add(null);
+                _errors.remove('signature');
               });
             },
             child: CustomPaint(
@@ -2006,21 +2610,32 @@ class _RegisterOrganizationScreenState
                   _signaturePoints.clear();
                   _signatureImageUrl = null;
                   _signatureImageBase64 = null;
+                  _updateFieldError('signature');
                 });
               },
               child: GradientColorize(
                 child: Text(
-                'Clear',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: registerFont(screenWidth, 0.036, maxOnTablet: 18),
+                  'Clear',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: registerFont(screenWidth, 0.036, maxOnTablet: 18),
+                  ),
+                  textScaleFactor: 1.0,
                 ),
-                textScaleFactor: 1.0,
-              ),
               ),
             ),
           ],
         ),
+        if (_errors['signature'] != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['signature']!,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
         SizedBox(height: screenWidth * 0.01),
         Text(
           'Signature',
@@ -2060,54 +2675,89 @@ class _RegisterOrganizationScreenState
     required bool selected,
     bool isUploaded = false,
     String? uploadedFileName,
+    String? errorText,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: DottedBorder(
-        options: RoundedRectDottedBorderOptions(
-          color: selected ? Colors.green : Colors.white24,
-          strokeWidth: 1.2,
-          dashPattern: const [6, 3],
-          radius: const Radius.circular(12),
-          padding: const EdgeInsets.all(0),
-        ),
-        child: Container(
-          width: screenWidth * 0.46,
-          padding: EdgeInsets.symmetric(
-            vertical: screenWidth * 0.035,
-          ),
-          decoration: BoxDecoration(
-            color:
-                selected ? Colors.green.withOpacity(0.1) : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          alignment: Alignment.center,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Image.asset(
-                'assets/images/uploadlogo.png',
-                height: registerFontFromPx(screenWidth, 20, maxOnTablet: 22),
-                color: selected ? Colors.green : Colors.grey.withOpacity(0.6),
-                errorBuilder: (_, __, ___) => const SizedBox(),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        GestureDetector(
+          onTap: onTap,
+          child: DottedBorder(
+            options: RoundedRectDottedBorderOptions(
+              color: selected
+                  ? Colors.green
+                  : (errorText != null ? Colors.redAccent : Colors.white24),
+              strokeWidth: 1.2,
+              dashPattern: const [6, 3],
+              radius: const Radius.circular(12),
+              padding: const EdgeInsets.all(0),
+            ),
+            child: Container(
+              width: screenWidth * 0.46,
+              padding: EdgeInsets.symmetric(
+                vertical: screenWidth * 0.035,
               ),
-              SizedBox(width: screenWidth * 0.02),
-              Text(
-                selected
-                    ? (isUploaded ? 'Uploaded' : 'Selected')
-                    : 'Click to upload',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: selected ? Colors.green : Colors.grey[400],
-                  fontSize: registerFont(screenWidth, 0.033, maxOnTablet: 17),
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-                ),
+              decoration: BoxDecoration(
+                color: selected
+                    ? Colors.green.withOpacity(0.1)
+                    : (errorText != null
+                        ? Colors.redAccent.withOpacity(0.08)
+                        : Colors.transparent),
+                borderRadius: BorderRadius.circular(12),
               ),
-            ],
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Image.asset(
+                    'assets/images/uploadlogo.png',
+                    height:
+                        registerFontFromPx(screenWidth, 20, maxOnTablet: 22),
+                    color: selected
+                        ? Colors.green
+                        : (errorText != null
+                            ? Colors.redAccent
+                            : Colors.grey.withOpacity(0.6)),
+                    errorBuilder: (_, __, ___) => const SizedBox(),
+                  ),
+                  SizedBox(width: screenWidth * 0.02),
+                  Flexible(
+                    child: Text(
+                      selected
+                          ? (isUploaded ? 'Uploaded' : 'Selected')
+                          : 'Click to upload',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected
+                            ? Colors.green
+                            : (errorText != null
+                                ? Colors.redAccent
+                                : Colors.grey[400]),
+                        fontSize:
+                            registerFont(screenWidth, 0.033, maxOnTablet: 17),
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.normal,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
-      ),
+        if (errorText != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            errorText,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -2172,90 +2822,162 @@ class _RegisterOrganizationScreenState
     Widget? suffixIcon,
     List<TextInputFormatter>? inputFormatters,
     int maxLines = 1,
+    String? errorKey,
+    String? errorText,
+    ValueChanged<String>? onChanged,
   }) {
-    return TextField(
-      controller: controller,
-      keyboardType: keyboardType,
-      readOnly: readOnly,
-      obscureText: obscureText,
-      inputFormatters: inputFormatters,
-      maxLines: maxLines,
-      style: TextStyle(
-        color: Colors.white,
-        fontSize: registerFontFromPx(screenWidth, 16, maxOnTablet: 18),
-      ),
-      decoration: InputDecoration(
-        prefixIcon: Image.asset(
-          imagePath,
-          scale: 4,
-          color: Colors.grey.withOpacity(0.6),
+    final String? effectiveError =
+        errorText ?? (errorKey != null ? _errors[errorKey] : null);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: controller,
+          keyboardType: keyboardType,
+          readOnly: readOnly,
+          obscureText: obscureText,
+          inputFormatters: inputFormatters,
+          maxLines: maxLines,
+          onChanged: (value) {
+            onChanged?.call(value);
+            if (errorKey != null) {
+              _updateFieldError(errorKey);
+            }
+          },
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: registerFontFromPx(screenWidth, 16, maxOnTablet: 18),
+          ),
+          decoration: InputDecoration(
+            prefixIcon: Image.asset(
+              imagePath,
+              scale: 4,
+              color: effectiveError != null
+                  ? Colors.redAccent
+                  : Colors.grey.withOpacity(0.6),
+            ),
+            suffixIcon: suffixIcon,
+            hintText: hintText,
+            hintStyle: TextStyle(
+              color: Colors.grey.withOpacity(0.6),
+              fontSize: registerFont(screenWidth, 0.038, maxOnTablet: 18),
+            ),
+            filled: true,
+            fillColor: Colors.transparent,
+            border: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null ? Colors.redAccent : Colors.white,
+              ),
+            ),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null
+                    ? Colors.redAccent
+                    : Colors.white.withOpacity(.3),
+              ),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null
+                    ? Colors.redAccent
+                    : AppColors.rainbowAccent,
+              ),
+            ),
+          ),
         ),
-        suffixIcon: suffixIcon,
-        hintText: hintText,
-        hintStyle: TextStyle(
-          color: Colors.grey.withOpacity(0.6),
-          fontSize: registerFont(screenWidth, 0.038, maxOnTablet: 18),
-        ),
-        filled: true,
-        fillColor: Colors.transparent,
-        border: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Colors.white),
-        ),
-        enabledBorder: UnderlineInputBorder(
-          borderSide: BorderSide(color: Colors.white.withOpacity(.3)),
-        ),
-        focusedBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: AppColors.rainbowAccent),
-        ),
-      ),
+        if (effectiveError != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            effectiveError,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
   Widget _buildDropdownField(double screenWidth) {
-    return DropdownButtonFormField<String>(
-      value: _orgTypeController.text.isEmpty ? null : _orgTypeController.text,
-      iconEnabledColor: Colors.grey,
-      dropdownColor: const Color(0xFF10193B),
-      style: TextStyle(
-        color: Colors.white,
-        fontSize: registerFont(screenWidth, 0.038, maxOnTablet: 18),
-      ),
-      decoration: InputDecoration(
-        prefixIcon: Image.asset(
-          'assets/images/orgicon.png',
-          scale: 4,
-          color: Colors.grey.withOpacity(0.6),
-        ),
-        hintText: 'select organization type',
-        hintStyle: TextStyle(
-          color: Colors.grey.withOpacity(0.6),
-          fontSize: registerFont(screenWidth, 0.038, maxOnTablet: 18),
-        ),
-        filled: true,
-        fillColor: Colors.transparent,
-        border: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Colors.white),
-        ),
-        enabledBorder: UnderlineInputBorder(
-          borderSide: BorderSide(color: Colors.white.withOpacity(.3)),
-        ),
-        focusedBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: AppColors.rainbowAccent),
-        ),
-      ),
-      items: _orgTypes
-          .map(
-            (item) => DropdownMenuItem<String>(
-              value: item,
-              child: Text(item),
+    final String? effectiveError = _errors['orgType'];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DropdownButtonFormField<String>(
+          value:
+              _orgTypeController.text.isEmpty ? null : _orgTypeController.text,
+          iconEnabledColor: Colors.grey,
+          dropdownColor: const Color(0xFF10193B),
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: registerFont(screenWidth, 0.038, maxOnTablet: 18),
+          ),
+          decoration: InputDecoration(
+            prefixIcon: Image.asset(
+              'assets/images/orgicon.png',
+              scale: 4,
+              color: effectiveError != null
+                  ? Colors.redAccent
+                  : Colors.grey.withOpacity(0.6),
             ),
-          )
-          .toList(),
-      onChanged: (value) {
-        setState(() {
-          _orgTypeController.text = value ?? '';
-        });
-      },
+            hintText: 'select organization type',
+            hintStyle: TextStyle(
+              color: Colors.grey.withOpacity(0.6),
+              fontSize: registerFont(screenWidth, 0.038, maxOnTablet: 18),
+            ),
+            filled: true,
+            fillColor: Colors.transparent,
+            border: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null ? Colors.redAccent : Colors.white,
+              ),
+            ),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null
+                    ? Colors.redAccent
+                    : Colors.white.withOpacity(.3),
+              ),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(
+                color: effectiveError != null
+                    ? Colors.redAccent
+                    : AppColors.rainbowAccent,
+              ),
+            ),
+          ),
+          items: _orgTypes
+              .map(
+                (item) => DropdownMenuItem<String>(
+                  value: item,
+                  child: Text(item),
+                ),
+              )
+              .toList(),
+          onChanged: (value) {
+            setState(() {
+              _orgTypeController.text = value ?? '';
+              _updateFieldError('orgType');
+            });
+          },
+        ),
+        if (effectiveError != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            effectiveError,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/providers/gettalents_provider.dart';
+import 'package:house_of_talent/services/category_service.dart';
 import 'package:house_of_talent/services/event_services.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/services/talent_service.dart';
-import 'package:house_of_talent/utils/category_utils.dart';
 
 class HomeTalentsState {
   final bool isLoading;
@@ -55,10 +55,11 @@ class HomeTalentsNotifier extends StateNotifier<HomeTalentsState> {
     state = state.copyWith(isLoading: true, hasError: false);
 
     try {
-      // Fetch talents + category filters from the same filter-products call.
       final talentsResponse =
           await FilterService.getFilterProducts(isEvent: isEvent);
+      final categoriesResponse = await CategoryService.getCategories();
       final talentsData = jsonDecode(talentsResponse.body);
+      final categoriesData = jsonDecode(categoriesResponse.body);
 
       List<TalentModel> talents = state.talents;
       List<dynamic> categories = state.categories;
@@ -74,14 +75,10 @@ class HomeTalentsNotifier extends StateNotifier<HomeTalentsState> {
               int.tryParse('${talent['customer_id'] ?? ''}') ?? 0;
           return TalentModel.fromJson(talent, customerId);
         }).toList();
+      }
 
-        final names = CategoryUtils.namesFromFilterProductsBody(talentsData);
-        final fallback = names.isEmpty
-            ? CategoryUtils.namesFromProductRows(talentsData)
-            : names;
-        categories = [
-          for (final name in fallback) {'name': name},
-        ];
+      if (categoriesData['success'] == 1 && categoriesData['result'] != null) {
+        categories = categoriesData['result']['data'] as List? ?? const [];
       }
 
       state = state.copyWith(

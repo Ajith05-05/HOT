@@ -9,6 +9,7 @@ import 'package:house_of_talent/screens/organization/org_event_detail_screen.dar
 import 'package:house_of_talent/utils/org_event_responsive.dart';
 import 'package:house_of_talent/utils/org_event_seat_utils.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/screens/organization/org_auditions_screen.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/widgets/selectable_chip.dart';
@@ -36,6 +37,10 @@ class _OrgEventsScreenState extends ConsumerState<OrgEventsScreen> {
   _EventTab eventTab = _EventTab.all;
   Future<void> getEventsData() async {
     final creatorId = HiveStorageService.getUserId();
+    HttpLogger.logEvent('OrgEventsScreen.getEventsData', 'Loading organization events', {
+      'creatorId': creatorId,
+      'activeTab': eventTab.name,
+    });
     await ref.read(orgEventProvider.notifier).getAllEvents(
           find: creatorId != null && creatorId > 0
               ? <String, dynamic>{'creator_id': creatorId}
@@ -202,8 +207,12 @@ class _OrgEventsScreenState extends ConsumerState<OrgEventsScreen> {
             child: TextField(
               controller: searchController,
               onChanged: (value) {
+                final trimmed = value.trim().toLowerCase();
+                HttpLogger.logEvent('OrgEventsScreen.search', 'Filtering events by search query', {
+                  'query': trimmed,
+                });
                 setState(() {
-                  query = value.trim().toLowerCase();
+                  query = trimmed;
                 });
               },
               style: const TextStyle(color: Colors.white),
@@ -262,6 +271,10 @@ class _OrgEventsScreenState extends ConsumerState<OrgEventsScreen> {
         label: label,
         isSelected: selected,
         onTap: () {
+          HttpLogger.logEvent('OrgEventsScreen.filterTab', 'Selected event tab filter', {
+            'tab': tab.name,
+            'label': label,
+          });
           setState(() {
             eventTab = tab;
           });
@@ -314,6 +327,13 @@ class _OrgEventListCard extends StatelessWidget {
         onTap: () {
           final eventId = parseOrgEventId(event.id);
           if (eventId == null) return;
+          HttpLogger.logEvent('OrgEventsScreen.onTapEvent', 'Opening event analysis screen', {
+            'eventId': eventId,
+            'title': event.displayTitle,
+            'eventType': event.eventBasics?.eventType,
+            'talentCount': talentCount,
+            'datesCount': dates.length,
+          });
           Navigator.push(
             context,
             MaterialPageRoute(

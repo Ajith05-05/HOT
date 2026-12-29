@@ -283,16 +283,27 @@ class _TalentEventHistoryScreenState
                 Container(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(8.r),
-                    color: const Color(0xFF16A34A).withOpacity(0.8),
+                    gradient: AppColors.rainbowGradient,
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.rainbowAccent.withValues(alpha: 0.3),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
                   ),
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(8.w, 4.h, 8.w, 4.h),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 8.w,
+                      vertical: 4.h,
+                    ),
                     child: Text(
                       eventType,
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: screenWidth * 0.03,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.4,
                       ),
                     ),
                   ),

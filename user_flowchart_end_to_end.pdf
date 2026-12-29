@@ -1,0 +1,295 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1200 900] /Contents 6 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 16482 >>
+stream
+0.050 0.050 0.070 rg 0.0 0.0 1200.0 900.0 re f
+0.090 0.100 0.140 rg 30.0 825.0 1140.0 55.0 re f
+1.8 w 0.990 0.580 0.120 RG 30.0 825.0 1140.0 55.0 re S
+BT /F2 18 Tf 1.000 0.580 0.120 rg 50.0 855.0 Td (USER FLOWCHART -- END-TO-END USER EXPERIENCE) Tj ET
+BT /F1 10 Tf 0.700 0.740 0.800 rg 50.0 835.0 Td (From Event Creation to FCM Notifications, PR/Talent Review, Acceptance Decision, and 3-Way Group Chat) Tj ET
+0.070 0.080 0.110 rg 30.0 520.0 1140.0 290.0 re f
+1.0 w 0.180 0.220 0.320 RG 30.0 520.0 1140.0 290.0 re S
+0.150 0.450 0.900 rg 30.0 782.0 290.0 24.0 re f
+BT /F2 11 Tf 1.000 1.000 1.000 rg 40.0 797.0 Td (PHASE 1: CUSTOMER EVENT CREATION) Tj ET
+0.100 0.100 0.130 rg 45.0 660.0 155.0 105.0 re f
+1.4 w 0.200 0.440 0.760 RG 45.0 660.0 155.0 105.0 re S
+0.250 0.550 0.950 rg 45.0 741.0 155.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 55.0 748.0 Td (1. Entry Points) Tj ET
+BT /F2 9 Tf 0.250 0.550 0.950 rg 55.0 725.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 725.0 Td (Tap 'Create Event' \(Home\)) Tj ET
+BT /F2 9 Tf 0.250 0.550 0.950 rg 55.0 711.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 711.0 Td (Or 'Book Now' on Talent) Tj ET
+BT /F2 9 Tf 0.250 0.550 0.950 rg 55.0 697.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 697.0 Td (Talent: auto exempt) Tj ET
+BT /F2 9 Tf 0.250 0.550 0.950 rg 55.0 683.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 683.0 Td (Customer: check plan) Tj ET
+1.5 w 0.250 0.550 0.950 RG 200.0 713.0 m 225.0 713.0 l S
+0.250 0.550 0.950 rg
+225.0 713.0 m 218.0 717.0 l 218.0 709.0 l f
+1.5 w 0.250 0.550 0.950 RG
+0.13 0.13 0.18 rg
+275.0 758.0 m 325.0 713.0 l 275.0 668.0 l 225.0 713.0 l b
+BT /F2 8.5 Tf 1.000 1.000 1.000 rg 241.4 720.0 Td (Active Plan?) Tj ET
+BT /F2 8.5 Tf 1.000 1.000 1.000 rg 230.2 706.0 Td (\(Talents Exempt\)) Tj ET
+1.2 w 0.900 0.300 0.300 RG 275.0 758.0 m 275.0 775.0 l S
+1.5 w 0.900 0.300 0.300 RG 275.0 775.0 m 330.0 775.0 l S
+0.900 0.300 0.300 rg
+330.0 775.0 m 323.0 779.0 l 323.0 771.0 l f
+BT /F2 7.5 Tf 0.950 0.400 0.400 rg 285.0 765.0 Td (No Plan) Tj ET
+0.100 0.100 0.130 rg 330.0 745.0 130.0 50.0 re f
+1.4 w 0.680 0.200 0.200 RG 330.0 745.0 130.0 50.0 re S
+0.850 0.250 0.250 rg 330.0 771.0 130.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 340.0 778.0 Td (ChoosePlanScreen) Tj ET
+BT /F2 9 Tf 0.850 0.250 0.250 rg 340.0 755.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 350.0 755.0 Td (Upgrade / Subscribe) Tj ET
+BT /F2 9 Tf 0.850 0.250 0.250 rg 340.0 741.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 350.0 741.0 Td (to unlock creation) Tj ET
+1.5 w 0.150 0.750 0.450 RG 325.0 713.0 m 360.0 713.0 l S
+0.150 0.750 0.450 rg
+360.0 713.0 m 353.0 717.0 l 353.0 709.0 l f
+BT /F2 7.5 Tf 0.200 0.850 0.450 rg 330.0 723.0 Td (Active) Tj ET
+0.100 0.100 0.130 rg 360.0 660.0 165.0 105.0 re f
+1.4 w 0.440 0.280 0.760 RG 360.0 660.0 165.0 105.0 re S
+0.550 0.350 0.950 rg 360.0 741.0 165.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 370.0 748.0 Td (2. Basic Details) Tj ET
+BT /F2 9 Tf 0.550 0.350 0.950 rg 370.0 725.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 380.0 725.0 Td (Select Event Category) Tj ET
+BT /F2 9 Tf 0.550 0.350 0.950 rg 370.0 711.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 380.0 711.0 Td (Input Event Title/Name) Tj ET
+BT /F2 9 Tf 0.550 0.350 0.950 rg 370.0 697.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 380.0 697.0 Td (Pick Date & Time Slot) Tj ET
+BT /F2 9 Tf 0.550 0.350 0.950 rg 370.0 683.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 380.0 683.0 Td (Enter Description) Tj ET
+1.5 w 0.550 0.350 0.950 RG 525.0 713.0 m 555.0 713.0 l S
+0.550 0.350 0.950 rg
+555.0 713.0 m 548.0 717.0 l 548.0 709.0 l f
+0.100 0.100 0.130 rg 555.0 660.0 175.0 105.0 re f
+1.4 w 0.720 0.240 0.480 RG 555.0 660.0 175.0 105.0 re S
+0.900 0.300 0.600 rg 555.0 741.0 175.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 565.0 748.0 Td (3. Venue & Map) Tj ET
+BT /F2 9 Tf 0.900 0.300 0.600 rg 565.0 725.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 575.0 725.0 Td (Google Places Search) Tj ET
+BT /F2 9 Tf 0.900 0.300 0.600 rg 565.0 711.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 575.0 711.0 Td (Google Map Pin Placement) Tj ET
+BT /F2 9 Tf 0.900 0.300 0.600 rg 565.0 697.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 575.0 697.0 Td (Auto City, State, Zip) Tj ET
+BT /F2 9 Tf 0.900 0.300 0.600 rg 565.0 683.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 575.0 683.0 Td (System filters talents) Tj ET
+1.5 w 0.900 0.300 0.600 RG 730.0 713.0 m 760.0 713.0 l S
+0.900 0.300 0.600 rg
+760.0 713.0 m 753.0 717.0 l 753.0 709.0 l f
+0.100 0.100 0.130 rg 760.0 660.0 175.0 105.0 re f
+1.4 w 0.760 0.440 0.080 RG 760.0 660.0 175.0 105.0 re S
+0.950 0.550 0.100 rg 760.0 741.0 175.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 770.0 748.0 Td (4. Talent Selection) Tj ET
+BT /F2 9 Tf 0.950 0.550 0.100 rg 770.0 725.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 780.0 725.0 Td (Browse matching talents) Tj ET
+BT /F2 9 Tf 0.950 0.550 0.100 rg 770.0 711.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 780.0 711.0 Td (Inspect price & rating) Tj ET
+BT /F2 9 Tf 0.950 0.550 0.100 rg 770.0 697.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 780.0 697.0 Td (Select 1 or more talents) Tj ET
+BT /F2 9 Tf 0.950 0.550 0.100 rg 770.0 683.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 780.0 683.0 Td (Pre-selected is locked) Tj ET
+1.5 w 0.950 0.550 0.100 RG 935.0 713.0 m 965.0 713.0 l S
+0.950 0.550 0.100 rg
+965.0 713.0 m 958.0 717.0 l 958.0 709.0 l f
+0.100 0.100 0.130 rg 965.0 660.0 175.0 105.0 re f
+1.4 w 0.080 0.600 0.360 RG 965.0 660.0 175.0 105.0 re S
+0.100 0.750 0.450 rg 965.0 741.0 175.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 975.0 748.0 Td (5. Review & Submit) Tj ET
+BT /F2 9 Tf 0.100 0.750 0.450 rg 975.0 725.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 985.0 725.0 Td (Review full event summary) Tj ET
+BT /F2 9 Tf 0.100 0.750 0.450 rg 975.0 711.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 985.0 711.0 Td (Check talent prices) Tj ET
+BT /F2 9 Tf 0.100 0.750 0.450 rg 975.0 697.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 985.0 697.0 Td (Verify photobooth/add-on) Tj ET
+BT /F2 9 Tf 0.100 0.750 0.450 rg 975.0 683.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 985.0 683.0 Td (Tap 'Submit Event') Tj ET
+1.5 w 0.100 0.750 0.450 RG 1052.0 660.0 m 1052.0 635.0 l S
+0.100 0.750 0.450 rg
+1052.0 635.0 m 1048.0 642.0 l 1056.0 642.0 l f
+0.100 0.100 0.130 rg 965.0 540.0 175.0 95.0 re f
+1.4 w 0.040 0.640 0.440 RG 965.0 540.0 175.0 95.0 re S
+0.050 0.800 0.550 rg 965.0 611.0 175.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 975.0 618.0 Td (6. Success Screen) Tj ET
+BT /F2 9 Tf 0.050 0.800 0.550 rg 975.0 595.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 985.0 595.0 Td (Order created successfully) Tj ET
+BT /F2 9 Tf 0.050 0.800 0.550 rg 975.0 581.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 985.0 581.0 Td (Order Status: 'Requested') Tj ET
+BT /F2 9 Tf 0.050 0.800 0.550 rg 975.0 567.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 985.0 567.0 Td (Shows in 'My Events' tab) Tj ET
+BT /F2 9 Tf 0.050 0.800 0.550 rg 975.0 553.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 985.0 553.0 Td (Triggers FCM broadcast) Tj ET
+1.2 w 0.650 0.350 0.950 RG 965.0 585.0 m 870.0 585.0 l S
+1.5 w 0.650 0.350 0.950 RG 870.0 585.0 m 840.0 585.0 l S
+0.650 0.350 0.950 rg
+840.0 585.0 m 833.0 589.0 l 833.0 581.0 l f
+0.110 0.120 0.180 rg 45.0 535.0 790.0 80.0 re f
+1.5 w 0.650 0.350 0.950 RG 45.0 535.0 790.0 80.0 re S
+0.650 0.350 0.950 rg 45.0 585.0 230.0 24.0 re f
+BT /F2 9.5 Tf 1.000 1.000 1.000 rg 55.0 600.0 Td (PUSH NOTIFICATIONS BROADCAST) Tj ET
+BT /F2 9 Tf 0.950 0.750 0.200 rg 65.0 568.0 Td (1. To Assigned Talent:) Tj ET
+BT /F1 8.5 Tf 0.900 0.920 0.960 rg 205.0 568.0 Td (FCM Push received on Talent device: 'New Booking Request for [Event Name] on [Event Date]') Tj ET
+BT /F2 9 Tf 0.350 0.700 0.980 rg 65.0 548.0 Td (2. To PR Manager \(if assigned\):) Tj ET
+BT /F1 8.5 Tf 0.900 0.920 0.960 rg 230.0 548.0 Td (FCM Push received on PR device: 'New Booking Request for your represented Talent: [Talent Name]') Tj ET
+0.070 0.080 0.110 rg 30.0 265.0 1140.0 235.0 re f
+1.0 w 0.180 0.220 0.320 RG 30.0 265.0 1140.0 235.0 re S
+0.850 0.450 0.100 rg 30.0 478.0 330.0 24.0 re f
+BT /F2 11 Tf 1.000 1.000 1.000 rg 40.0 493.0 Td (PHASE 2: NOTIFICATIONS & PR/TALENT REVIEW) Tj ET
+1.5 w 0.650 0.350 0.950 RG 200.0 535.0 m 200.0 460.0 l S
+0.650 0.350 0.950 rg
+200.0 460.0 m 196.0 467.0 l 204.0 467.0 l f
+0.100 0.100 0.130 rg 45.0 350.0 235.0 110.0 re f
+1.4 w 0.680 0.400 0.080 RG 45.0 350.0 235.0 110.0 re S
+0.850 0.500 0.100 rg 45.0 436.0 235.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 55.0 443.0 Td (7. Open Work Dashboard) Tj ET
+BT /F2 9 Tf 0.850 0.500 0.100 rg 55.0 420.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 420.0 Td (Talent/PR opens 'Work' navigation tab) Tj ET
+BT /F2 9 Tf 0.850 0.500 0.100 rg 55.0 406.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 406.0 Td (View booking card under 'Requested' tab) Tj ET
+BT /F2 9 Tf 0.850 0.500 0.100 rg 55.0 392.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 392.0 Td (Inspect venue, schedule, client name) Tj ET
+BT /F2 9 Tf 0.850 0.500 0.100 rg 55.0 378.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 378.0 Td (Review offered budget & requirements) Tj ET
+1.5 w 0.850 0.500 0.100 RG 280.0 405.0 m 325.0 405.0 l S
+0.850 0.500 0.100 rg
+325.0 405.0 m 318.0 409.0 l 318.0 401.0 l f
+1.5 w 1.000 0.750 0.200 RG
+0.13 0.13 0.18 rg
+395.0 455.0 m 465.0 405.0 l 395.0 355.0 l 325.0 405.0 l b
+BT /F2 8.5 Tf 1.000 1.000 1.000 rg 344.6 412.0 Td (Can Talent Perform) Tj ET
+BT /F2 8.5 Tf 1.000 1.000 1.000 rg 358.6 398.0 Td (on this Date?) Tj ET
+1.2 w 0.900 0.250 0.250 RG 395.0 355.0 m 395.0 325.0 l S
+1.5 w 0.900 0.250 0.250 RG 395.0 325.0 m 435.0 325.0 l S
+0.900 0.250 0.250 rg
+435.0 325.0 m 428.0 329.0 l 428.0 321.0 l f
+BT /F2 8 Tf 0.950 0.350 0.350 rg 405.0 335.0 Td (Decline) Tj ET
+0.100 0.100 0.130 rg 435.0 285.0 280.0 75.0 re f
+1.4 w 0.720 0.200 0.200 RG 435.0 285.0 280.0 75.0 re S
+0.900 0.250 0.250 rg 435.0 336.0 280.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 445.0 343.0 Td (Decline Booking) Tj ET
+BT /F2 9 Tf 0.900 0.250 0.250 rg 445.0 320.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 455.0 320.0 Td (Select rejection reason \(Date clash / Travel\)) Tj ET
+BT /F2 9 Tf 0.900 0.250 0.250 rg 445.0 306.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 455.0 306.0 Td (Customer notified; Chat not opened) Tj ET
+BT /F2 9 Tf 0.900 0.250 0.250 rg 445.0 292.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 455.0 292.0 Td (Order moves to 'Rejected' subtab) Tj ET
+1.5 w 0.150 0.800 0.450 RG 465.0 405.0 m 520.0 405.0 l S
+0.150 0.800 0.450 rg
+520.0 405.0 m 513.0 409.0 l 513.0 401.0 l f
+BT /F2 8.5 Tf 0.200 0.850 0.450 rg 475.0 415.0 Td (Accept) Tj ET
+0.100 0.100 0.130 rg 520.0 350.0 275.0 110.0 re f
+1.4 w 0.120 0.640 0.360 RG 520.0 350.0 275.0 110.0 re S
+0.150 0.800 0.450 rg 520.0 436.0 275.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 530.0 443.0 Td (8. Accept Request) Tj ET
+BT /F2 9 Tf 0.150 0.800 0.450 rg 530.0 420.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 540.0 420.0 Td (Talent or PR taps 'Accept' button) Tj ET
+BT /F2 9 Tf 0.150 0.800 0.450 rg 530.0 406.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 540.0 406.0 Td (Order status updates to 'Interested') Tj ET
+BT /F2 9 Tf 0.150 0.800 0.450 rg 530.0 392.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 540.0 392.0 Td (Customer receives acceptance notification) Tj ET
+BT /F2 9 Tf 0.150 0.800 0.450 rg 530.0 378.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 540.0 378.0 Td (Order moves to 'Interested' subtab) Tj ET
+1.5 w 0.150 0.800 0.450 RG 795.0 405.0 m 845.0 405.0 l S
+0.150 0.800 0.450 rg
+845.0 405.0 m 838.0 409.0 l 838.0 401.0 l f
+0.100 0.100 0.130 rg 845.0 350.0 310.0 110.0 re f
+1.4 w 0.040 0.600 0.560 RG 845.0 350.0 310.0 110.0 re S
+0.050 0.750 0.700 rg 845.0 436.0 310.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 855.0 443.0 Td (9. Order Chat Unlocked!) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.700 rg 855.0 420.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 865.0 420.0 Td ('Chat' button becomes active on order cards) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.700 rg 855.0 406.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 865.0 406.0 Td (Customer sees 'Chat' in 'My Events' tab) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.700 rg 855.0 392.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 865.0 392.0 Td (Talent & PR see 'Chat' in 'Interested' tab) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.700 rg 855.0 378.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 865.0 378.0 Td (Direct real-time 3-way room initialized) Tj ET
+1.5 w 0.050 0.750 0.700 RG 1000.0 350.0 m 1000.0 245.0 l S
+0.050 0.750 0.700 rg
+1000.0 245.0 m 996.0 252.0 l 1004.0 252.0 l f
+0.070 0.080 0.110 rg 30.0 25.0 1140.0 220.0 re f
+1.0 w 0.180 0.220 0.320 RG 30.0 25.0 1140.0 220.0 re S
+0.050 0.650 0.550 rg 30.0 223.0 340.0 24.0 re f
+BT /F2 11 Tf 1.000 1.000 1.000 rg 40.0 238.0 Td (PHASE 3: CHAT PROCEDURE & FINALIZATION) Tj ET
+0.100 0.100 0.130 rg 45.0 80.0 340.0 125.0 re f
+1.4 w 0.040 0.600 0.480 RG 45.0 80.0 340.0 125.0 re S
+0.050 0.750 0.600 rg 45.0 181.0 340.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 55.0 188.0 Td (10. 3-Way Order Group Chat) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.600 rg 55.0 165.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 165.0 Td (Customer, Talent & PR join shared order chat) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.600 rg 55.0 151.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 151.0 Td (Customer: shares audience size, stage & song list) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.600 rg 55.0 137.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 137.0 Td (Talent: clarifies soundcheck, timing & rider) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.600 rg 55.0 123.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 123.0 Td (PR Manager: manages schedule, contracts & logistics) Tj ET
+BT /F2 9 Tf 0.050 0.750 0.600 rg 55.0 109.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 65.0 109.0 Td (Supports real-time text, photos, audio & docs) Tj ET
+1.5 w 0.050 0.750 0.600 RG 385.0 145.0 m 435.0 145.0 l S
+0.050 0.750 0.600 rg
+435.0 145.0 m 428.0 149.0 l 428.0 141.0 l f
+0.100 0.100 0.130 rg 435.0 80.0 345.0 125.0 re f
+1.4 w 0.760 0.480 0.120 RG 435.0 80.0 345.0 125.0 re S
+0.950 0.600 0.150 rg 435.0 181.0 345.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 445.0 188.0 Td (11. Negotiation & Agreement) Tj ET
+BT /F2 9 Tf 0.950 0.600 0.150 rg 445.0 165.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 455.0 165.0 Td (Finalize performance duration & overtime fees) Tj ET
+BT /F2 9 Tf 0.950 0.600 0.150 rg 445.0 151.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 455.0 151.0 Td (Agree on technical sound equipment & travel) Tj ET
+BT /F2 9 Tf 0.950 0.600 0.150 rg 445.0 137.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 455.0 137.0 Td (Parties confirm mutual agreement) Tj ET
+BT /F2 9 Tf 0.950 0.600 0.150 rg 445.0 123.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 455.0 123.0 Td (Push notifications alert parties of new messages) Tj ET
+BT /F2 9 Tf 0.950 0.600 0.150 rg 445.0 109.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 455.0 109.0 Td (All details agreed before payment) Tj ET
+1.5 w 0.950 0.600 0.150 RG 780.0 145.0 m 830.0 145.0 l S
+0.950 0.600 0.150 rg
+830.0 145.0 m 823.0 149.0 l 823.0 141.0 l f
+0.100 0.100 0.130 rg 830.0 80.0 335.0 125.0 re f
+1.4 w 0.120 0.680 0.360 RG 830.0 80.0 335.0 125.0 re S
+0.150 0.850 0.450 rg 830.0 181.0 335.0 24.0 re f
+BT /F2 10 Tf 1.000 1.000 1.000 rg 840.0 188.0 Td (12. Order Confirmed & Completed) Tj ET
+BT /F2 9 Tf 0.150 0.850 0.450 rg 840.0 165.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 850.0 165.0 Td (Order status moves to 'Confirmed') Tj ET
+BT /F2 9 Tf 0.150 0.850 0.450 rg 840.0 151.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 850.0 151.0 Td (Customer completes booking advance payment) Tj ET
+BT /F2 9 Tf 0.150 0.850 0.450 rg 840.0 137.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 850.0 137.0 Td (Event booked into Talent's official calendar) Tj ET
+BT /F2 9 Tf 0.150 0.850 0.450 rg 840.0 123.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 850.0 123.0 Td (Performance executed successfully on event day!) Tj ET
+BT /F2 9 Tf 0.150 0.850 0.450 rg 840.0 109.0 Td (-) Tj ET
+BT /F1 8.5 Tf 0.880 0.900 0.950 rg 850.0 109.0 Td (Customer provides review and rating) Tj ET
+1.0 w 0.250 0.250 0.320 RG 30.0 20.0 m 1170.0 20.0 l S
+BT /F1 8.5 Tf 0.550 0.580 0.650 rg 45.0 8.0 Td (House of Talent -- User Flowchart \(End-to-End User Experience\) -- Vector PDF Document) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000252 00000 n 
+0000000322 00000 n 
+0000000397 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+16932
+%%EOF

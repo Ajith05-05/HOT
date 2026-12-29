@@ -440,7 +440,9 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                       Text(
                         widget.forPhone
                             ? 'Verify your phone number'
-                            : 'Change your password',
+                            : _isOtpVerified
+                                ? 'Reset your password'
+                                : 'Change your password',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: screenWidth * 0.07,
@@ -491,11 +493,11 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                                   ),
                           ),
                         ),
-                      ] else ...[
+                      ] else if (!_isOtpVerified || widget.forPhone) ...[
                         Text(
                           widget.forPhone
                               ? 'Enter the received OTP to verify your number'
-                              : 'Enter the received otp and reset the password',
+                              : 'Enter the received OTP to reset the password',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: Colors.grey[400],
@@ -506,22 +508,21 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                         SizedBox(height: screenHeight * 0.03),
                         Center(
                             child: PinPut(
-                                enabled: !_isOtpVerified,
+                                enabled: !_isLoader,
                                 sendOtp: _getOtp,
                                 otpStatus: _otpStatus)),
                         SizedBox(height: screenHeight * 0.02),
-                        if (!_isOtpVerified) ...[
-                          Center(
-                            child: _timerStopped
-                                ? TextButton(
-                                    onPressed: () {
-                                      _timerStopped = false;
-                                      _resetTimer();
-                                      _startTimer();
-                                      _generateOtp();
-                                    },
-                                    child: GradientColorize(
-                                      child: Text(
+                        Center(
+                          child: _timerStopped
+                              ? TextButton(
+                                  onPressed: () {
+                                    _timerStopped = false;
+                                    _resetTimer();
+                                    _startTimer();
+                                    _generateOtp();
+                                  },
+                                  child: GradientColorize(
+                                    child: Text(
                                       "Resent OTP",
                                       style: TextStyle(
                                         color: Colors.white,
@@ -529,47 +530,53 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                                       ),
                                       textScaleFactor: 1.0,
                                     ),
-                                    ),
-                                  )
+                                  ),
+                                )
+                              : Text(
+                                  'Resent OTP in $minutes:$seconds',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white70,
+                                    fontSize: screenWidth * 0.04,
+                                  ),
+                                  textScaleFactor: 1.0,
+                                ),
+                        ),
+                        SizedBox(height: screenHeight * 0.04),
+                        SizedBox(
+                          width: double.infinity,
+                          height: screenHeight * 0.07,
+                          child: GradientButton(
+                            onPressed: _disableButton || _isLoader
+                                ? null
+                                : _verifyOtp,
+                            borderRadius: 50,
+                            child: _isLoader
+                                ? const GradientCircularProgressIndicator()
                                 : Text(
-                                    'Resent OTP in $minutes:$seconds',
+                                    widget.forPhone
+                                        ? 'Verify Number'
+                                        : 'Verify OTP',
                                     style: TextStyle(
+                                      color: Color(0xFF131313),
+                                      fontSize: screenWidth * 0.05,
                                       fontWeight: FontWeight.bold,
-                                      color: Colors.white70,
-                                      fontSize: screenWidth * 0.04,
                                     ),
                                     textScaleFactor: 1.0,
                                   ),
-                          )
-                        ],
-                        if (!_isOtpVerified || widget.forPhone) ...[
-                          SizedBox(height: screenHeight * 0.04),
-                          SizedBox(
-                            width: double.infinity,
-                            height: screenHeight * 0.07,
-                            child: GradientButton(
-                              onPressed: _disableButton || _isLoader
-                                  ? null
-                                  : _verifyOtp,
-                              borderRadius: 50,
-                              child: _isLoader
-                                  ? const GradientCircularProgressIndicator()
-                                  : Text(
-                                      widget.forPhone
-                                          ? 'Verify Number'
-                                          : 'Verify OTP',
-                                      style: TextStyle(
-                                        color: Color(0xFF131313),
-                                        fontSize: screenWidth * 0.05,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                      textScaleFactor: 1.0,
-                                    ),
-                            ),
                           ),
-                        ] else ...[
-                          SizedBox(height: screenHeight * 0.04),
-                          TextFormField(
+                        ),
+                      ] else ...[
+                        Text(
+                          'Please enter your new password below.',
+                          style: TextStyle(
+                            color: Colors.grey[400],
+                            fontSize: screenWidth * 0.04,
+                          ),
+                          textScaleFactor: 1.0,
+                        ),
+                        SizedBox(height: screenHeight * 0.02),
+                        TextFormField(
                             controller: _passwordController,
                             style: TextStyle(
                               color: Colors.white,
@@ -672,10 +679,9 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
                             ),
                           ),
                         ],
+                        SizedBox(height: screenHeight * 0.05),
                       ],
-                      SizedBox(height: screenHeight * 0.05),
-                    ],
-                  ),
+                    ),
                 ),
               ),
             ],

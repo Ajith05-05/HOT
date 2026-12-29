@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/screens/profile/profile_screen.dart';
+import 'package:house_of_talent/screens/notifications/notification_screen.dart';
+import 'package:house_of_talent/services/notifications/notification_storage_service.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/widgets/hot_logo.dart';
@@ -46,28 +48,50 @@ class AppNavHeader extends ConsumerWidget {
                 child: HotHeaderLogo(height: isTablet ? 56 : 44),
               ),
             ),
-            Stack(
-              children: [
-                Container(
-                  padding: EdgeInsets.all(isTablet ? 14 : screenWidth * 0.03),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1B1B1D),
-                    borderRadius: BorderRadius.circular(12),
+            GestureDetector(
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const NotificationScreen(),
                   ),
-                  child: Icon(
-                    Icons.notifications_outlined,
-                    color: Colors.white,
-                    size: isTablet ? 28 : screenWidth * 0.06,
+                );
+              },
+              behavior: HitTestBehavior.opaque,
+              child: Stack(
+                children: [
+                  Container(
+                    padding: EdgeInsets.all(isTablet ? 14 : screenWidth * 0.03),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1B1B1D),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      Icons.notifications_outlined,
+                      color: Colors.white,
+                      size: isTablet ? 28 : screenWidth * 0.06,
+                    ),
                   ),
-                ),
-                Positioned(
-                  right: isTablet ? 8 : screenWidth * 0.02,
-                  top: isTablet ? 8 : screenWidth * 0.02,
-                  child: GradientDot(
-                    size: isTablet ? 10 : screenWidth * 0.025,
+                  ValueListenableBuilder<List<Map<String, dynamic>>>(
+                    valueListenable:
+                        NotificationStorageService.notificationsNotifier,
+                    builder: (context, notifications, _) {
+                      final hasUnread =
+                          notifications.any((n) => n['isRead'] != true);
+                      if (!hasUnread && notifications.isNotEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return Positioned(
+                        right: isTablet ? 8 : screenWidth * 0.02,
+                        top: isTablet ? 8 : screenWidth * 0.02,
+                        child: GradientDot(
+                          size: isTablet ? 10 : screenWidth * 0.025,
+                        ),
+                      );
+                    },
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             SizedBox(width: isTablet ? 14 : screenWidth * 0.03),
             GestureDetector(

@@ -4,7 +4,7 @@ import 'package:house_of_talent/screens/home/home_screen.dart';
 import 'package:house_of_talent/utils/app_size.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 
-class SuccessScreen extends StatelessWidget {
+class SuccessScreen extends StatefulWidget {
   final bool isAuditionSuccess;
   final bool isEventSuccess;
   final int requestCount;
@@ -18,18 +18,37 @@ class SuccessScreen extends StatelessWidget {
     this.projectName = '',
   });
 
-  void _goNext(BuildContext context) {
-    if (isAuditionSuccess || isEventSuccess) {
+  @override
+  State<SuccessScreen> createState() => _SuccessScreenState();
+}
+
+class _SuccessScreenState extends State<SuccessScreen> {
+  bool _isNavigating = false;
+  bool _canPop = false;
+
+  void _goNext() {
+    if (_isNavigating || !mounted) return;
+    _isNavigating = true;
+
+    if (widget.isAuditionSuccess || widget.isEventSuccess) {
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(
           builder: (_) => const HomeScreen(initialTabIndex: 0),
         ),
-        (route) => route.isFirst,
+        (route) => false,
       );
       return;
     }
-    Navigator.popUntil(context, (route) => route.isFirst);
+
+    setState(() {
+      _canPop = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        Navigator.popUntil(context, (route) => route.isFirst);
+      }
+    });
   }
 
   @override
@@ -40,9 +59,10 @@ class SuccessScreen extends StatelessWidget {
     final screenHeight = size.height;
 
     return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (_, __) {
-        _goNext(context);
+      canPop: _canPop,
+      onPopInvokedWithResult: (bool didPop, dynamic result) {
+        if (didPop) return;
+        _goNext();
       },
       child: Scaffold(
         body: Stack(
@@ -55,9 +75,9 @@ class SuccessScreen extends StatelessWidget {
               ),
             ),
             SafeArea(
-              child: isEventSuccess
+              child: widget.isEventSuccess
                   ? _buildEventSuccess(context, screenWidth, screenHeight)
-                  : isAuditionSuccess
+                  : widget.isAuditionSuccess
                       ? _buildAuditionSuccess(
                           context, screenWidth, screenHeight)
                       : _buildRegistrationSuccess(
@@ -76,7 +96,7 @@ class SuccessScreen extends StatelessWidget {
     return Row(
       children: [
         GestureDetector(
-          onTap: () => _goNext(context),
+          onTap: _isNavigating ? null : () => _goNext(),
           child: Container(
             width: 36.r,
             height: 36.r,
@@ -116,7 +136,7 @@ class SuccessScreen extends StatelessWidget {
       width: double.infinity,
       height: 44.h,
       child: GradientButton(
-        onPressed: () => _goNext(context),
+        onPressed: _isNavigating ? null : () => _goNext(),
         borderRadius: 22.r,
         child: Text(
           label,
@@ -137,7 +157,7 @@ class SuccessScreen extends StatelessWidget {
     double screenHeight,
   ) {
     final eventName =
-        projectName.trim().isEmpty ? 'your event' : projectName.trim();
+        widget.projectName.trim().isEmpty ? 'your event' : widget.projectName.trim();
 
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 20.w),
@@ -200,7 +220,7 @@ class SuccessScreen extends StatelessWidget {
     double screenWidth,
     double screenHeight,
   ) {
-    final cleanName = projectName.trim().isEmpty ? 'this project' : projectName;
+    final cleanName = widget.projectName.trim().isEmpty ? 'this project' : widget.projectName;
 
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: 20.w),
@@ -238,7 +258,7 @@ class SuccessScreen extends StatelessWidget {
                     SizedBox(height: 10.h),
                     Text(
                       'Your direct audition requests have been sent to '
-                      '$requestCount talent for $cleanName. They will be notified right away.',
+                      '${widget.requestCount} talent for $cleanName. They will be notified right away.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Colors.white70,
@@ -375,7 +395,7 @@ class SuccessScreen extends StatelessWidget {
             width: double.infinity,
             height: 44.h,
             child: GradientButton(
-              onPressed: () => _goNext(context),
+              onPressed: _isNavigating ? null : () => _goNext(),
               borderRadius: 22.r,
               child: Text(
                 'Done',

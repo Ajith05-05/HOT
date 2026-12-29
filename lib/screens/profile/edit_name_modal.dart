@@ -54,7 +54,7 @@ class _EditNameModalState extends State<EditNameModal> {
                 color: Colors.grey[400],
                 fontSize: screenWidth * 0.04,
               ),
-              textScaleFactor: 1.0,
+              textScaler: const TextScaler.linear(1.0),
             ),
             SizedBox(height: screenWidth * 0.03),
             TextField(
@@ -94,28 +94,48 @@ class _EditNameModalState extends State<EditNameModal> {
                       color: Colors.white,
                       fontSize: screenWidth * 0.04,
                     ),
-                    textScaleFactor: 1.0,
+                    textScaler: const TextScaler.linear(1.0),
                   ),
                 ),
                 SizedBox(width: screenWidth * 0.03),
-                GradientButton(
-                  onPressed: () {
+                GestureDetector(
+                  onTap: () {
                     if (_nameController.text.trim().isNotEmpty) {
                       widget.onSave(_nameController.text.trim());
                     }
                   },
-                  borderRadius: 20,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: screenWidth * 0.06,
-                    vertical: screenWidth * 0.03,
-                  ),
-                  child: Text(
-                    'Save',
-                    style: TextStyle(
-                      color: Color(0xFF131313),
-                      fontSize: screenWidth * 0.04,
+                  child: Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: screenWidth * 0.07,
+                      vertical: screenWidth * 0.03,
                     ),
-                    textScaleFactor: 1.0,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [
+                          Color(0xFFFE931E),
+                          Color(0xFFFF5E00),
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFFE931E).withOpacity(0.35),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      'Save',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: screenWidth * 0.04,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textScaler: const TextScaler.linear(1.0),
+                    ),
                   ),
                 ),
               ],

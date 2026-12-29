@@ -14,6 +14,7 @@ import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/services/talent_service.dart';
 import 'package:house_of_talent/models/talent_profile_extended_data.dart';
 import 'package:house_of_talent/models/talent_update_model.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/services/user_services.dart';
 import 'package:house_of_talent/widgets/profile_gate_logout_button.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
@@ -265,13 +266,69 @@ class _CompleteProfileBusinessInfoScreenState
     });
   }
 
+  Future<int?> _resolveProductId() async {
+    final savedProductId = HiveStorageService.getProductId();
+    if (savedProductId != null && savedProductId > 0) return savedProductId;
+
+    final currentUserId = HiveStorageService.getUserId();
+    HttpLogger.logEvent(
+      'CompleteProfileBusinessInfo._resolveProductId',
+      'Saved productId is null; attempting resolution from talents API for userId: $currentUserId',
+    );
+    if (currentUserId == null) return null;
+
+    try {
+      final response = await TalentService.getTalents();
+      final data = jsonDecode(response.body);
+      final rawTalents = data['result']?['data'];
+      if (rawTalents is! List) return null;
+
+      for (final item in rawTalents) {
+        if (item is! Map) continue;
+        final talent = Map<String, dynamic>.from(item);
+        final customerIdRaw = talent['customer_id'];
+        final customerId = customerIdRaw is int
+            ? customerIdRaw
+            : int.tryParse(customerIdRaw?.toString() ?? '');
+        if (customerId == currentUserId) {
+          final productIdRaw = talent['id'];
+          final resolvedProductId = productIdRaw is int
+              ? productIdRaw
+              : int.tryParse(productIdRaw?.toString() ?? '');
+          if (resolvedProductId != null && resolvedProductId > 0) {
+            HttpLogger.logEvent(
+              'CompleteProfileBusinessInfo._resolveProductId',
+              'Resolved and saved productId: $resolvedProductId',
+            );
+            await HiveStorageService.saveProductId(resolvedProductId);
+            return resolvedProductId;
+          }
+        }
+      }
+    } catch (e, st) {
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._resolveProductId',
+        'Error resolving product ID from talents: $e\n$st',
+      );
+    }
+
+    return null;
+  }
+
   Future<void> _fetchProductData() async {
     try {
-      final productId = HiveStorageService.getProductId();
+      final productId = await _resolveProductId();
       if (productId == null) {
-        print('No product ID found, skipping data fetch');
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._fetchProductData',
+          'No product ID found after resolution, skipping data fetch',
+        );
         return;
       }
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._fetchProductData',
+        'Fetching product data for productId: $productId',
+      );
 
       final response = await TalentService.getTalentById(productId);
       final data = jsonDecode(response.body);
@@ -779,11 +836,19 @@ class _CompleteProfileBusinessInfoScreenState
   Future<void> _updateCustomerStatus() async {
     final userId = HiveStorageService.getUserId();
     if (userId == null) {
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._updateCustomerStatus',
+        'Customer status update skipped: userId not found.',
+      );
       print('Customer status update skipped: userId not found.');
       return;
     }
 
     try {
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._updateCustomerStatus',
+        'Updating customer status to "approved" for userId: $userId',
+      );
       final response = await UserServices.updateUserDetails(
         payload: {"status": "approved"},
         userId: userId,
@@ -791,6 +856,10 @@ class _CompleteProfileBusinessInfoScreenState
 
       final data = jsonDecode(response.body);
       if (data['success'] == 1) {
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._updateCustomerStatus',
+          'Customer status updated to "approved" successfully in Hive & server',
+        );
         await HiveStorageService.saveStatus('approved');
       } else {
         print(
@@ -863,53 +932,130 @@ class _CompleteProfileBusinessInfoScreenState
       _isSubmitting = true;
     });
 
+    HttpLogger.logEvent(
+      'CompleteProfileBusinessInfo._onVerify',
+      'Starting talent verification submission',
+      {
+        'artist_name': widget.extendedProfile.artistName,
+        'business_name': _businessNameController.text.trim(),
+        'business_email': _businessEmailController.text.trim(),
+        'business_phone': _businessPhoneController.text.trim(),
+        'selected_govt_id': _selectedGovtId,
+        'front_image_picked': _frontImage != null,
+        'back_image_picked': _backImage != null,
+        'existing_front_url': _govtIdFrontUrl,
+        'existing_back_url': _govtIdBackUrl,
+        'selected_events': _selectedEvents,
+        'selected_categories': widget.selectedCategories,
+      },
+    );
+
     String? frontImageUrl;
     String? backImageUrl;
 
     try {
       // Upload front image only when user picked a new file; otherwise keep server URL.
       if (_frontImage != null) {
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._onVerify',
+          'Uploading front government ID image: ${_frontImage!.path}',
+        );
         frontImageUrl = await ref
             .read(imageUploadProvider.notifier)
             .uploadSingleImage(File(_frontImage!.path));
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._onVerify',
+          'Front government ID upload result: $frontImageUrl',
+        );
       } else {
         frontImageUrl = _govtIdFrontUrl;
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._onVerify',
+          'Using existing front government ID URL: $frontImageUrl',
+        );
       }
 
       // Upload back image if exists
       if (_backImage != null) {
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._onVerify',
+          'Uploading back government ID image: ${_backImage!.path}',
+        );
         backImageUrl = await ref
             .read(imageUploadProvider.notifier)
             .uploadSingleImage(File(_backImage!.path));
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._onVerify',
+          'Back government ID upload result: $backImageUrl',
+        );
       } else {
         backImageUrl = _govtIdBackUrl;
+        if (backImageUrl != null && backImageUrl.isNotEmpty) {
+          HttpLogger.logEvent(
+            'CompleteProfileBusinessInfo._onVerify',
+            'Using existing back government ID URL: $backImageUrl',
+          );
+        }
       }
 
-      if (frontImageUrl == null) {
-        throw Exception('Failed to upload government ID images');
+      if (frontImageUrl == null || frontImageUrl.isEmpty) {
+        throw Exception(
+          'Failed to upload Government ID front image. Please check image format (JPG/PNG) and network connection.',
+        );
       }
 
-      final userId = HiveStorageService.getProductId();
+      final userId = await _resolveProductId();
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._onVerify',
+        'Resolved productId for update: $userId',
+      );
+      if (userId == null) {
+        throw Exception(
+          'Talent profile record ID not found. Please log in again.',
+        );
+      }
+
       final extended = widget.extendedProfile;
 
       // Create EventModel objects for all selected events
       final categoryState = ref.read(eventCategoriesStateProvider);
       final Map<String, int> eventIdByName = {
-        for (final c in categoryState.categories) c.name.trim(): c.id,
+        for (final c in categoryState.categories)
+          c.name.trim().toLowerCase(): c.id,
       };
       final Set<EventModel> eventModels = _selectedEvents.keys.map((eventName) {
-        final eventId = eventIdByName[eventName.trim()] ?? 0;
+        final eventId =
+            eventIdByName[eventName.trim().toLowerCase()] ?? 0;
         return EventModel(id: eventId, name: eventName);
       }).toSet();
 
-      // Create CategoryModel objects for all selected categories
+      // Create CategoryModel objects for all selected categories safely
       final Set<CategoryModel> categoryModels =
           widget.selectedCategories.map((category) {
+        final rawId = category['id'];
+        final catId = rawId is int
+            ? rawId
+            : int.tryParse(rawId?.toString() ?? '') ?? 0;
+        final catName = (category['categories'] ?? category['name'] ?? '')
+            .toString()
+            .trim();
         return CategoryModel(
-          id: category['id'] as int,
-          name: category['categories'] as String,
+          id: catId,
+          name: catName,
         );
-      }).toSet();
+      }).where((c) => c.name.isNotEmpty).toSet();
+
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._onVerify',
+        'Prepared categories and events models',
+        {
+          'category_models': categoryModels
+              .map((c) => {'id': c.id, 'name': c.name})
+              .toList(),
+          'event_models':
+              eventModels.map((e) => {'id': e.id, 'name': e.name}).toList(),
+        },
+      );
 
       // Prepare event prices and negotiable flags for all events
       final Map<String, int> eventPrices =
@@ -918,6 +1064,11 @@ class _CompleteProfileBusinessInfoScreenState
       for (var eventName in _selectedEvents.keys) {
         eventNegotiable[eventName] = false;
       }
+
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._onVerify',
+        'Calling UpdaterService.updateTalentProfile for userId: $userId',
+      );
 
       // Call update talent profile API
       final response = await UpdaterService.updateTalentProfile(
@@ -943,10 +1094,37 @@ class _CompleteProfileBusinessInfoScreenState
         profileImage: widget.profileImageUrl,
       );
 
-      final responseData = jsonDecode(response.body);
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._onVerify',
+        'Update response status: ${response.statusCode}',
+        response.body,
+      );
 
-      if (responseData['success'] == 1) {
+      dynamic responseData;
+      try {
+        responseData = jsonDecode(response.body);
+      } catch (e) {
+        throw Exception(
+          'Server returned invalid response (Status ${response.statusCode})',
+        );
+      }
+
+      final bool isSuccess =
+          responseData is Map && responseData['success'] == 1;
+
+      if (isSuccess) {
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._onVerify',
+          'Talent profile updated successfully in catalog, now updating customer status',
+        );
         await _updateCustomerStatus();
+      } else {
+        final errorMsg = (responseData is Map ? responseData['message'] : null) ??
+            'Failed to update profile';
+        HttpLogger.logEvent(
+          'CompleteProfileBusinessInfo._onVerify',
+          'Talent profile update returned failure: $errorMsg',
+        );
       }
 
       if (!mounted) return;
@@ -955,7 +1133,7 @@ class _CompleteProfileBusinessInfoScreenState
         _isSubmitting = false;
       });
 
-      if (responseData['success'] == 1) {
+      if (isSuccess) {
         // Navigate to verification progress screen
         Navigator.pushAndRemoveUntil(
           context,
@@ -965,23 +1143,35 @@ class _CompleteProfileBusinessInfoScreenState
           (route) => route.isFirst,
         );
       } else {
+        final errorMsg = (responseData is Map ? responseData['message'] : null) ??
+            'Failed to update profile';
         AppMessenger.showSnackBar(context, 
           SnackBar(
-            content: Text('Failed to update profile',
+            content: Text(errorMsg.toString(),
                 style: const TextStyle(color: Colors.white)),
             backgroundColor: Colors.red,
           ),
         );
       }
-    } catch (e) {
-      print('Error saving business profile: $e');
+    } catch (e, stackTrace) {
+      HttpLogger.logEvent(
+        'CompleteProfileBusinessInfo._onVerify',
+        'Exception while saving business profile: $e\n$stackTrace',
+      );
+      print('Error saving business profile: $e\n$stackTrace');
       if (mounted) {
         setState(() {
           _isSubmitting = false;
         });
+        final rawMsg = e.toString().replaceFirst('Exception: ', '');
+        final displayMsg = rawMsg.contains('Failed to upload') ||
+                rawMsg.contains('Talent profile') ||
+                rawMsg.contains('Server returned')
+            ? rawMsg
+            : 'Could not save business profile: $rawMsg';
         AppMessenger.showSnackBar(context, 
-          const SnackBar(
-            content: Text('Could not save business profile. Please try again.',
+          SnackBar(
+            content: Text(displayMsg,
                 style: const TextStyle(color: Colors.white)),
             backgroundColor: Colors.red,
           ),

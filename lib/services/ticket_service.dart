@@ -4,6 +4,7 @@ import 'package:house_of_talent/config/api_end_points.dart';
 import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/models/org_event_model.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/utils/org_event_seat_utils.dart';
 import 'package:house_of_talent/utils/ticket_status_utils.dart';
 import 'package:house_of_talent/utils/ticket_tier_utils.dart';
@@ -63,20 +64,27 @@ class TicketService {
   static Future<http.Response> getAllTickets({
     required Map<String, dynamic> find,
   }) async {
-    return http.post(
-      Uri.parse(
-        '${PrimaryConfigData.domainName}:${ApiEndPoints.ticketGetall}',
-      ),
-      body: jsonEncode(<String, dynamic>{
-        'domain_name': PrimaryConfigData.domainName,
-        'user_id': _apiUserId(),
-        'extras': <String, dynamic>{
-          'find': find,
-        },
-      }),
-      headers: const <String, String>{
-        'Content-Type': 'application/json; charset=UTF-8',
+    final uri = Uri.parse(
+      '${PrimaryConfigData.domainName}:${ApiEndPoints.ticketGetall}',
+    );
+    const headers = <String, String>{
+      'Content-Type': 'application/json; charset=UTF-8',
+    };
+    final body = jsonEncode(<String, dynamic>{
+      'domain_name': PrimaryConfigData.domainName,
+      'user_id': _apiUserId(),
+      'extras': <String, dynamic>{
+        'find': find,
       },
+    });
+
+    return HttpLogger.logRequest(
+      tag: 'TicketService.getAllTickets',
+      method: 'POST',
+      uri: uri,
+      headers: headers,
+      body: body,
+      send: () => http.post(uri, body: body, headers: headers),
     );
   }
 
@@ -169,12 +177,37 @@ class TicketService {
   static Future<List<Ticket>> fetchTickets({
     required Map<String, dynamic> find,
   }) async {
+    HttpLogger.logEvent(
+      'TicketService.fetchTickets',
+      'Fetching tickets for seat analysis',
+      find,
+    );
     try {
       final res = await getAllTickets(find: find);
       final body = parseResponseBody(res.body);
-      if (!isSuccess(body)) return const <Ticket>[];
-      return parseTickets(body);
-    } catch (_) {
+      if (!isSuccess(body)) {
+        HttpLogger.logEvent(
+          'TicketService.fetchTickets',
+          'Ticket fetch unsuccessful response',
+          {'statusCode': res.statusCode},
+        );
+        return const <Ticket>[];
+      }
+      final tickets = parseTickets(body);
+      HttpLogger.logEvent(
+        'TicketService.fetchTickets',
+        'Tickets loaded and parsed successfully',
+        {
+          'count': tickets.length,
+          'find': find,
+        },
+      );
+      return tickets;
+    } catch (e, st) {
+      HttpLogger.logEvent(
+        'TicketService.fetchTickets',
+        'Ticket fetch failed: $e\n$st',
+      );
       return const <Ticket>[];
     }
   }

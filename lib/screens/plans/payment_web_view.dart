@@ -8,7 +8,6 @@ import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/subscription_plan_model.dart';
 import 'package:house_of_talent/screens/plans/payment_response_screen.dart';
-
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';

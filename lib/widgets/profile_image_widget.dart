@@ -70,6 +70,9 @@ class ProfileImageWidget extends StatelessWidget {
   /// Auto-adapt compact avatars on tablets.
   final bool autoTabletAdapt;
 
+  /// How the image should be inscribed into the box (defaults to BoxFit.cover)
+  final BoxFit fit;
+
   const ProfileImageWidget({
     Key? key,
     this.imageUrl,
@@ -84,6 +87,7 @@ class ProfileImageWidget extends StatelessWidget {
     this.isCircular = true,
     this.borderRadius = 12,
     this.autoTabletAdapt = true,
+    this.fit = BoxFit.cover,
   }) : super(key: key);
 
   double _resolvedSize(BuildContext context) {
@@ -129,7 +133,7 @@ class ProfileImageWidget extends StatelessWidget {
             : null,
         image: DecorationImage(
           image: imageProvider,
-          fit: BoxFit.cover,
+          fit: fit,
         ),
       ),
     );

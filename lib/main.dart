@@ -19,9 +19,8 @@ import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/services/talent_service.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:house_of_talent/services/notifications/notification_service.dart';
-import 'package:house_of_talent/utils/app_size.dart';
-// AppFeatureFlags + navigatorKey live in app_globals.dart (avoids import cycles).
-export 'package:house_of_talent/app_globals.dart';
+import 'package:house_of_talent/services/notifications/notification_storage_service.dart';
+ 
 class AppColors {
   static const Color primary =
       Color(0xFF131313); // #131313 — app screen background
@@ -243,6 +242,7 @@ void main() async {
 
   try {
     await SharedPreferencesHelper.instance.initialise();
+    NotificationStorageService.initialize();
   } catch (e, st) {
     print('⚠️ Hive init failed: $e\n$st');
   }
@@ -309,9 +309,9 @@ Future<void> _initFirebaseAndPush(ProviderContainer container) async {
     await PushNotificationService.initialize(
       navigatorKey,
       container: container,
-    ).timeout(const Duration(seconds: 8));
+    );
   } catch (e) {
-    print('⚠️ PushNotificationService.initialize failed/timed out: $e');
+    print('⚠️ PushNotificationService.initialize failed: $e');
   }
 }
 

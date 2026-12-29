@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:house_of_talent/config/api_end_points.dart';
+import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/audition_model.dart';
 import 'package:house_of_talent/providers/audition_provider.dart';
@@ -8,6 +10,7 @@ import 'package:house_of_talent/screens/feed/feed_screen.dart';
 import 'package:house_of_talent/screens/organization/org_audition_detail_screen.dart';
 import 'package:house_of_talent/screens/organization/create_audition_screen.dart';
 import 'package:house_of_talent/screens/organization/org_events_screen.dart';
+import 'package:house_of_talent/services/audition_service.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/widgets/selectable_chip.dart';
@@ -33,11 +36,24 @@ class _OrganizationAuditionsScreenState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref
-          .read(auditionProvider.notifier)
-          .getAllAuditions(find: _buildOrgAuditionFindMap());
+      _fetchAuditions();
       ref.read(orgUserProvider.notifier).fetchOrgUser();
     });
+  }
+
+  Future<void> _fetchAuditions() async {
+    final find = _buildOrgAuditionFindMap();
+    final endpoint =
+        "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionGetall}";
+    AuditionService.logTraffic(
+      tag: 'OrgAuditionsScreen',
+      action: 'FETCH AUDITIONS LIST',
+      endpoint: endpoint,
+      payload: {"find": find},
+    );
+    await ref
+        .read(auditionProvider.notifier)
+        .getAllAuditions(find: find);
   }
 
   Map<String, dynamic>? _buildOrgAuditionFindMap() {
@@ -97,9 +113,7 @@ class _OrganizationAuditionsScreenState
                 Expanded(
                   child: RefreshIndicator(
                     onRefresh: () async {
-                      await ref
-                          .read(auditionProvider.notifier)
-                          .getAllAuditions(find: _buildOrgAuditionFindMap());
+                      await _fetchAuditions();
                     },
                     color: Colors.white,
                     child: auditionsState.isLoading

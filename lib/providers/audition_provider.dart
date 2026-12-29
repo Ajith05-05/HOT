@@ -2,10 +2,13 @@ import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:house_of_talent/config/api_end_points.dart';
+import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/models/audition_model.dart';
 import 'package:house_of_talent/services/audition_service.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 
 class AuditionState {
   final List<Audition> auditions;
@@ -96,6 +99,10 @@ class AuditionNotifier extends StateNotifier<AuditionState> {
     Map<String, dynamic>? find,
   }) async {
     state = state.copyWith(isLoading: true, clearError: true);
+    HttpLogger.logEvent('AuditionNotifier.getAllAuditions', 'Fetching auditions', {
+      'domain_name': PrimaryConfigData.domainName,
+      'find': find,
+    });
     try {
       final res = await AuditionService.getAuditions(
         find: find,
@@ -104,13 +111,31 @@ class AuditionNotifier extends StateNotifier<AuditionState> {
       final ok = _isSuccess(body);
       final list = _extractRows(body).map(Audition.fromJson).toList();
       list.removeWhere((a) => a.is_event);
+      AuditionService.logTraffic(
+        tag: 'AuditionNotifier',
+        action: 'FETCH AUDITIONS LIST (PARSED)',
+        endpoint: "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionGetall}",
+        payload: {"find": find},
+        statusCode: res.statusCode,
+        response: {
+          'count': list.length,
+          'is_success': ok,
+          'result': body,
+        },
+      );
+      HttpLogger.logEvent('AuditionNotifier.getAllAuditions', 'Auditions fetched', {
+        'status_code': res.statusCode,
+        'count': list.length,
+        'is_success': ok,
+      });
       state = state.copyWith(
         isLoading: false,
         error: ok ? null : 'Failed to fetch auditions',
         responseBody: body,
         auditions: list,
       );
-    } catch (e) {
+    } catch (e, st) {
+      HttpLogger.logEvent('AuditionNotifier.getAllAuditions', 'Fetch auditions failed: $e\n$st');
       setError(e.toString());
     }
   }
@@ -121,11 +146,36 @@ class AuditionNotifier extends StateNotifier<AuditionState> {
       clearError: true,
       clearAuditionDetail: true,
     );
+    HttpLogger.logEvent('AuditionNotifier.getAuditionById', 'Fetching audition details', {
+      'domain_name': PrimaryConfigData.domainName,
+      'audition_id': auditionId,
+    });
     try {
       final res = await AuditionService.getAuditions(find: {"id": auditionId});
       final body = _parseBody(res.body);
       final ok = _isSuccess(body);
       final single = _extractSingle(body);
+
+      AuditionService.logTraffic(
+        tag: 'AuditionNotifier',
+        action: 'FETCH AUDITION DETAIL (PARSED ID: $auditionId)',
+        endpoint: "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionGetall}",
+        payload: {"find": {"id": auditionId}},
+        statusCode: res.statusCode,
+        response: {
+          'audition_id': auditionId,
+          'is_success': ok,
+          'has_data': single != null,
+          'result': body,
+        },
+      );
+
+      HttpLogger.logEvent('AuditionNotifier.getAuditionById', 'Audition details fetched', {
+        'audition_id': auditionId,
+        'status_code': res.statusCode,
+        'is_success': ok,
+        'has_data': single != null,
+      });
 
       state = state.copyWith(
         isLoading: false,
@@ -135,7 +185,8 @@ class AuditionNotifier extends StateNotifier<AuditionState> {
             ? null
             : Audition.fromJson(Map<String, dynamic>.from(single)),
       );
-    } catch (e) {
+    } catch (e, st) {
+      HttpLogger.logEvent('AuditionNotifier.getAuditionById', 'Fetch audition detail failed: $e\n$st');
       setError(e.toString());
     }
   }
@@ -146,9 +197,16 @@ class AuditionNotifier extends StateNotifier<AuditionState> {
       final Map<String, dynamic>? payload =
           model != null ? model.toJson() : state.draftPayload;
       if (payload == null || payload.isEmpty) {
+        HttpLogger.logEvent('AuditionNotifier.createAudition', 'Creation aborted: empty payload');
         setError('Failed to create audition');
         return false;
       }
+
+      HttpLogger.logEvent('AuditionNotifier.createAudition', 'Initiating audition creation', {
+        'domain_name': PrimaryConfigData.domainName,
+        'is_event': isEvent,
+        'payload': payload,
+      });
 
       final res = await AuditionService.createAudition(
         payload: payload,
@@ -158,15 +216,48 @@ class AuditionNotifier extends StateNotifier<AuditionState> {
       final ok = _isSuccess(body);
       final created = _extractSingle(body);
 
+      final createdAudition =
+          created == null ? state.audition : Audition.fromJson(created);
+
+      AuditionService.logTraffic(
+        tag: 'AuditionNotifier',
+        action: 'CREATE AUDITION (PARSED)',
+        endpoint: "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionCreate}",
+        payload: payload,
+        statusCode: res.statusCode,
+        response: {
+          'created_id': createdAudition?.id,
+          'is_success': ok,
+          'result': body,
+        },
+      );
+
+      HttpLogger.logEvent('AuditionNotifier.createAudition', 'Audition creation parsed', {
+        'domain_name': PrimaryConfigData.domainName,
+        'status_code': res.statusCode,
+        'is_success': ok,
+        'created_id': createdAudition?.id,
+        'response': body,
+      });
+
       state = state.copyWith(
         isLoading: false,
         error: ok ? null : 'Failed to create audition',
         responseBody: body,
-        audition: created == null ? state.audition : Audition.fromJson(created),
+        audition: createdAudition,
       );
       return ok;
-    } catch (e) {
-      setError(e.toString());
+    } catch (e, st) {
+      HttpLogger.logEvent('AuditionNotifier.createAudition', 'createAudition error: $e\n$st');
+      final errStr = e.toString();
+      if (errStr.contains('SocketException') ||
+          errStr.contains('Connection refused') ||
+          errStr.contains('ClientException')) {
+        setError(
+            'Unable to connect to audition server (port 7891). The service may be temporarily down.');
+      } else {
+        setError(e.toString());
+      }
       return false;
     }
   }
@@ -179,6 +270,12 @@ class AuditionNotifier extends StateNotifier<AuditionState> {
     try {
       final payloadData = model.toJson();
       payloadData.remove('id');
+      HttpLogger.logEvent('AuditionNotifier.updateAudition', 'Initiating audition update', {
+        'domain_name': PrimaryConfigData.domainName,
+        'audition_id': auditionId,
+        'payload': payloadData,
+      });
+
       final res = await AuditionService.updateAudition(
         payload: payloadData,
         auditionId: auditionId,
@@ -187,15 +284,48 @@ class AuditionNotifier extends StateNotifier<AuditionState> {
       final ok = _isSuccess(body);
       final updated = _extractSingle(body);
 
+      final updatedAudition =
+          updated == null ? state.audition : Audition.fromJson(updated);
+
+      AuditionService.logTraffic(
+        tag: 'AuditionNotifier',
+        action: 'UPDATE AUDITION (PARSED ID: $auditionId)',
+        endpoint: "${PrimaryConfigData.domainName}:${ApiEndPoints.auditionEdit}",
+        payload: payloadData,
+        statusCode: res.statusCode,
+        response: {
+          'audition_id': auditionId,
+          'is_success': ok,
+          'result': body,
+        },
+      );
+
+      HttpLogger.logEvent('AuditionNotifier.updateAudition', 'Audition update parsed', {
+        'domain_name': PrimaryConfigData.domainName,
+        'audition_id': auditionId,
+        'status_code': res.statusCode,
+        'is_success': ok,
+        'response': body,
+      });
+
       state = state.copyWith(
         isLoading: false,
         error: ok ? null : 'Failed to update audition',
         responseBody: body,
-        audition: updated == null ? state.audition : Audition.fromJson(updated),
+        audition: updatedAudition,
       );
       return ok;
-    } catch (e) {
-      setError(e.toString());
+    } catch (e, st) {
+      HttpLogger.logEvent('AuditionNotifier.updateAudition', 'updateAudition error: $e\n$st');
+      final errStr = e.toString();
+      if (errStr.contains('SocketException') ||
+          errStr.contains('Connection refused') ||
+          errStr.contains('ClientException')) {
+        setError(
+            'Unable to connect to audition server (port 7891). The service may be temporarily down.');
+      } else {
+        setError(e.toString());
+      }
       return false;
     }
   }

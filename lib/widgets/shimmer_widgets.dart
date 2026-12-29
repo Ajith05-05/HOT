@@ -197,6 +197,12 @@ class ShimmerWidget extends StatelessWidget {
     this.borderRadius = 8,
   });
 
+  const ShimmerWidget.circular({
+    super.key,
+    required this.width,
+    required this.height,
+  }) : borderRadius = width / 2;
+
   @override
   Widget build(BuildContext context) {
     return Shimmer.fromColors(

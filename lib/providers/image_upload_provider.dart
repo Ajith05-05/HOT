@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/config/api_end_points.dart';
 import 'package:house_of_talent/config/primary_config_data.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
@@ -266,10 +267,12 @@ class ImageUploadNotifier extends StateNotifier<ImageUploadState> {
             isVideo ? _getVideoMediaType(ext) : _getDocumentMediaType(ext),
       ));
 
-    final response = await request.send();
+    final response = await HttpLogger.logMultipart(
+      tag: 'ImageUploadProvider._uploadFileToAWS',
+      request: request,
+    );
     if (response.statusCode == 200 || response.statusCode == 201) {
-      final body = await response.stream.bytesToString();
-      final decoded = json.decode(body);
+      final decoded = json.decode(response.body);
       final data = decoded['result']?['data'];
       return data != null && data is List && data.isNotEmpty
           ? data[0]['location']
@@ -351,10 +354,12 @@ class ImageUploadNotifier extends StateNotifier<ImageUploadState> {
         contentType: _getImageMediaType(ext),
       ));
 
-    final response = await request.send();
+    final response = await HttpLogger.logMultipart(
+      tag: 'ImageUploadProvider._uploadImageToAWS',
+      request: request,
+    );
     if (response.statusCode == 200 || response.statusCode == 201) {
-      final body = await response.stream.bytesToString();
-      final decoded = json.decode(body);
+      final decoded = json.decode(response.body);
       final data = decoded['result']?['data'];
       return data != null && data is List && data.isNotEmpty
           ? data[0]['location']
@@ -396,12 +401,12 @@ class ImageUploadNotifier extends StateNotifier<ImageUploadState> {
       ));
 
     try {
-      final response = await request.send().timeout(
-        const Duration(seconds: 25),
+      final response = await HttpLogger.logMultipart(
+        tag: 'ImageUploadProvider._uploadCapturedImageToAWS',
+        request: request,
       );
       if (response.statusCode == 200 || response.statusCode == 201) {
-        final body = await response.stream.bytesToString();
-        final decoded = json.decode(body);
+        final decoded = json.decode(response.body);
         final data = decoded['result']?['data'];
         return data != null && data is List && data.isNotEmpty
             ? data[0]['location']

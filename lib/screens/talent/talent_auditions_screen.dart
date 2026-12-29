@@ -10,8 +10,6 @@ import 'package:house_of_talent/providers/audition_provider.dart';
 import 'package:house_of_talent/providers/gettalents_provider.dart';
 import 'package:house_of_talent/screens/feed/feed_screen.dart';
 import 'package:house_of_talent/screens/organization/org_auditions_screen.dart';
-import 'package:house_of_talent/screens/organization/org_events_screen.dart';
-import 'package:house_of_talent/screens/profile/profile_screen.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/services/talent_service.dart';
@@ -41,6 +39,7 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
   final TextEditingController _searchController = TextEditingController();
   _AuditionTab _activeTab = _AuditionTab.all;
   String _query = '';
+  bool _sortDescending = false;
 
   @override
   void initState() {
@@ -62,8 +61,17 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
     final screenWidth = size.width;
     final auditionsState = ref.watch(auditionProvider);
 
-    final filtered = auditionsState.auditions.where(_matchesFilters).toList()
-      ..sort((a, b) => _sortDate(a).compareTo(_sortDate(b)));
+    final talentId = HiveStorageService.getProductId() ?? 0;
+    final myAuditions = auditionsState.auditions.where((a) {
+      if (talentId <= 0) return true;
+      return a.hasSubmittedRoleForTalent(talentId);
+    }).toList();
+
+    final filtered = myAuditions.where(_matchesFilters).toList()
+      ..sort((a, b) {
+        final cmp = _sortDate(a).compareTo(_sortDate(b));
+        return _sortDescending ? -cmp : cmp;
+      });
 
     return Container(
       decoration:
@@ -84,14 +92,15 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
                 children: [
                   HorizontalPadding(
                     child: PageHeader(
-                        title: 'AUDITIONS',
-                        subtitle: 'Manage your active and past casting events',
-                        screenWidth: screenWidth),
+                      title: 'AUDITIONS',
+                      subtitle: 'Manage your active and past casting events',
+                      screenWidth: screenWidth,
+                    ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   HorizontalPadding(child: _buildSearchRow(screenWidth)),
                   const SizedBox(height: 12),
-                  _buildFilterTabs(screenWidth),
+                  _buildFilterTabs(screenWidth, myAuditions),
                 ],
               ),
             ),
@@ -101,28 +110,18 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
                 onRefresh: () async {
                   await _bootstrapAuditions();
                 },
-                color: Colors.white,
+                color: const Color(0xFFFE931E),
+                backgroundColor: const Color(0xFF1B1B24),
                 child: auditionsState.isLoading
                     ? _buildLoadingCards(screenWidth)
                     : filtered.isEmpty
-                        ? ListView(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            children: const [
-                              SizedBox(height: 120),
-                              Center(
-                                child: Text(
-                                  'No auditions found',
-                                  style: TextStyle(color: Colors.white70),
-                                ),
-                              ),
-                            ],
-                          )
+                        ? _buildEmptyState(screenWidth)
                         : ListView.builder(
                             padding: EdgeInsets.fromLTRB(
                               screenWidth * 0.045,
                               0,
                               screenWidth * 0.045,
-                              20,
+                              24,
                             ),
                             itemCount: filtered.length,
                             itemBuilder: (context, index) {
@@ -160,90 +159,26 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
     await _fetchAuditionsForActiveType();
   }
 
-  Widget _buildHeader(double screenWidth, String profileImage) {
-    final isTablet = screenWidth > 600;
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'AUDITIONS',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: screenWidth * 0.05,
-                  fontWeight: FontWeight.bold,
-                ),
-                textScaler: const TextScaler.linear(1.0),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Manage your active and past casting events',
-                style: TextStyle(
-                  color: Colors.white70,
-                  fontSize: screenWidth * 0.03,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        Stack(
-          children: [
-            Container(
-              width: isTablet ? 56 : 48,
-              height: isTablet ? 56 : 48,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: Color(0xFF1F1F1F),
-              ),
-              child: Icon(
-                Icons.notifications_outlined,
-                color: Colors.white,
-                size: isTablet ? 28 : 24,
-              ),
-            ),
-            Positioned(
-              right: isTablet ? 8 : 6,
-              top: isTablet ? 8 : 6,
-              child: GradientDot(
-                size: isTablet ? 10 : 9,
-              ),
-            )
-          ],
-        ),
-        SizedBox(width: isTablet ? 14 : 10),
-        GestureDetector(
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => const ProfileScreen(),
-              ),
-            );
-          },
-          child: ProfileImageWidget(
-            imageUrl: profileImage.isNotEmpty ? profileImage : null,
-            assetPath:
-                profileImage.isEmpty ? 'assets/images/profile.png' : null,
-            size: isTablet ? 56 : 48,
-            borderColor: const Color(0xFF1F1F1F),
-            borderWidth: 1.5,
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildSearchRow(double screenWidth) {
     return Row(
       children: [
         Expanded(
           child: Container(
+            height: 48,
             decoration: BoxDecoration(
-              color: const Color(0xFF242424),
-              borderRadius: BorderRadius.circular(14),
+              color: const Color(0xFF1B1B24),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: Colors.white.withOpacity(0.08),
+                width: 1.0,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.2),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
             ),
             child: TextField(
               controller: _searchController,
@@ -252,68 +187,207 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
                   _query = value.trim().toLowerCase();
                 });
               },
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                hintText: 'Search audition',
-                hintStyle: TextStyle(color: Colors.white38),
-                prefixIcon: Icon(Icons.search, color: Colors.white38),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+              ),
+              decoration: InputDecoration(
+                hintText: 'Search auditions by title, platform...',
+                hintStyle: TextStyle(
+                  color: Colors.white.withOpacity(0.35),
+                  fontSize: 13,
+                ),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: Color(0xFFFE931E),
+                  size: 20,
+                ),
+                suffixIcon: _query.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          color: Colors.white54,
+                          size: 18,
+                        ),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() {
+                            _query = '';
+                          });
+                        },
+                      )
+                    : null,
                 border: InputBorder.none,
-                contentPadding:
-                    EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 13,
+                ),
               ),
             ),
           ),
         ),
         const SizedBox(width: 10),
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: const Color(0xFF242424),
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: const Icon(
-            Icons.swap_vert_rounded,
-            color: Colors.white70,
+        GestureDetector(
+          onTap: () {
+            setState(() {
+              _sortDescending = !_sortDescending;
+            });
+          },
+          child: Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1B1B24),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: _sortDescending
+                    ? const Color(0xFFFE931E).withOpacity(0.4)
+                    : Colors.white.withOpacity(0.08),
+                width: 1.0,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.2),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Icon(
+              Icons.swap_vert_rounded,
+              color: _sortDescending
+                  ? const Color(0xFFFE931E)
+                  : Colors.white70,
+              size: 22,
+            ),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildFilterTabs(double screenWidth) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            SizedBox(
-              width: screenWidth * 0.04,
-            ),
-            _chip('All', _AuditionTab.all),
-            _chip('Upcoming', _AuditionTab.upcoming),
-            _chip('In Progress', _AuditionTab.inProgress),
-            _chip('Completed', _AuditionTab.completed),
-          ],
-        ),
+  Widget _buildFilterTabs(double screenWidth, List<Audition> myAuditions) {
+    final allCount = myAuditions.length;
+    final upcomingCount =
+        myAuditions.where(_AuditionStatusHelper.isUpcoming).length;
+    final inProgressCount =
+        myAuditions.where(_AuditionStatusHelper.isInProgress).length;
+    final completedCount =
+        myAuditions.where(_AuditionStatusHelper.isCompleted).length;
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
+      child: Row(
+        children: [
+          _chip('All', _AuditionTab.all, allCount),
+          _chip('Upcoming', _AuditionTab.upcoming, upcomingCount),
+          _chip('In Progress', _AuditionTab.inProgress, inProgressCount),
+          _chip('Completed', _AuditionTab.completed, completedCount),
+        ],
       ),
     );
   }
 
-  Widget _chip(String label, _AuditionTab tab) {
+  Widget _chip(String label, _AuditionTab tab, int count) {
     final selected = _activeTab == tab;
     return Padding(
       padding: const EdgeInsets.only(right: 10),
       child: SelectableChip(
         label: label,
         isSelected: selected,
+        trailing: count > 0
+            ? Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? Colors.white.withOpacity(0.22)
+                      : Colors.white.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    color: selected ? Colors.white : Colors.white60,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              )
+            : null,
         onTap: () {
           setState(() {
             _activeTab = tab;
           });
         },
       ),
+    );
+  }
+
+  Widget _buildEmptyState(double screenWidth) {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        SizedBox(height: screenWidth * 0.22),
+        Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF1B1B24),
+                  border: Border.all(
+                    color: Colors.white.withOpacity(0.08),
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.35),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.theater_comedy_outlined,
+                  size: 32,
+                  color: Color(0xFFFE931E),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'No Auditions Found',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.2,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 40),
+                child: Text(
+                  _query.isNotEmpty
+                      ? 'No auditions matching "$_query"'
+                      : 'You do not have any auditions in this category yet',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.5),
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -326,48 +400,30 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
         screenWidth * 0.045,
         20,
       ),
-      itemCount: 6,
+      itemCount: 4,
       separatorBuilder: (_, __) => const SizedBox(height: 14),
       itemBuilder: (_, __) => Shimmer.fromColors(
-        baseColor: const Color(0xFF1A1A1A),
-        highlightColor: Colors.grey[700]!,
-        child: _TalentAuditionListCard(
-          audition: Audition(
-              is_event: false,
-              id: 0,
-              isActive: true,
-              createdOn: DateTime(1878),
-              auditionMode: 'open',
-              auditionTypeTitle: 'description',
-              auditionTypeIndex: 0,
-              currentStep: 0,
-              isDraft: false,
-              assignedPrs: [],
-              detailsVisibleForPr: false,
-              prCanRequest: true,
-              project: ProjectModel(
-                  title: 'title',
-                  description: 'description',
-                  location: 'location',
-                  genres: [],
-                  platform: 'platform',
-                  languages: []),
-              roles: []),
+        baseColor: const Color(0xFF1B1B24),
+        highlightColor: const Color(0xFF2E2E3A),
+        child: Container(
+          height: 180,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1B1B24),
+            borderRadius: BorderRadius.circular(20),
+          ),
         ),
       ),
     );
   }
 
   bool _matchesFilters(Audition audition) {
-    final talentId = HiveStorageService.getProductId() ?? 0;
-    if (talentId > 0 && !audition.hasSubmittedRoleForTalent(talentId)) {
-      return false;
-    }
-
     if (_query.isNotEmpty) {
       final title = audition.project.title.toLowerCase();
       final platform = audition.project.platform.toLowerCase();
-      if (!title.contains(_query) && !platform.contains(_query)) {
+      final type = (audition.auditionTypeTitle ?? '').toLowerCase();
+      if (!title.contains(_query) &&
+          !platform.contains(_query) &&
+          !type.contains(_query)) {
         return false;
       }
     }
@@ -376,31 +432,29 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
       case _AuditionTab.all:
         return true;
       case _AuditionTab.upcoming:
-        return _isUpcoming(audition);
+        return _AuditionStatusHelper.isUpcoming(audition);
       case _AuditionTab.inProgress:
-        return _isInProgress(audition);
-
+        return _AuditionStatusHelper.isInProgress(audition);
       case _AuditionTab.completed:
-        return _isCompleted(audition);
+        return _AuditionStatusHelper.isCompleted(audition);
     }
   }
 
-  bool _isCompleted(Audition audition) {
+  DateTime _sortDate(Audition audition) {
+    final shootDate = DateTime.tryParse(audition.project.shootStartDate ?? '');
+    if (shootDate != null) return shootDate;
+    return audition.createdOn ?? DateTime(9999);
+  }
+}
+
+class _AuditionStatusHelper {
+  static bool isCompleted(Audition audition) {
     final status = audition.auditionStatus.toLowerCase();
     return status.contains('completed') || status.contains('closed');
   }
 
-  bool _isUpcoming(Audition audition) {
-    if (_isCompleted(audition)) return false;
-    final closeDate =
-        DateTime.tryParse(audition.project.lastDateToRespond ?? '');
-    if (closeDate == null) return true;
-    final now = DateTime.now();
-    return closeDate.isAfter(DateTime(now.year, now.month, now.day));
-  }
-
-  bool _isInProgress(Audition audition) {
-    if (_isCompleted(audition)) return false;
+  static bool isInProgress(Audition audition) {
+    if (isCompleted(audition)) return false;
     final start = DateTime.tryParse(audition.project.shootStartDate ?? '');
     final end = DateTime.tryParse(audition.project.shootWrapDate ?? '');
     final now = DateTime.now();
@@ -422,10 +476,14 @@ class _TalentAuditionsScreenState extends ConsumerState<TalentAuditionsScreen> {
     return false;
   }
 
-  DateTime _sortDate(Audition audition) {
-    final shootDate = DateTime.tryParse(audition.project.shootStartDate ?? '');
-    if (shootDate != null) return shootDate;
-    return audition.createdOn ?? DateTime(9999);
+  static bool isUpcoming(Audition audition) {
+    if (isCompleted(audition)) return false;
+    if (isInProgress(audition)) return false;
+    final closeDate =
+        DateTime.tryParse(audition.project.lastDateToRespond ?? '');
+    if (closeDate == null) return true;
+    final now = DateTime.now();
+    return closeDate.isAfter(DateTime(now.year, now.month, now.day));
   }
 }
 
@@ -442,26 +500,56 @@ class _TalentAuditionListCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
+    final isTablet = screenWidth > 600;
     final project = audition.project;
-    final displayTitle =
-        project.title.trim().isEmpty ? 'Untitled' : project.title.trim();
-    final tag = audition.auditionTypeTitle ?? 'Unnamed';
-    final eventDate = _formatDate(project.shootStartDate);
-    final closeDate = _formatDate(project.lastDateToRespond);
+    final displayTitle = project.title.trim().isEmpty
+        ? 'Untitled Audition'
+        : project.title.trim();
+    final tag = (audition.auditionTypeTitle ?? '').trim().isNotEmpty
+        ? audition.auditionTypeTitle!.trim()
+        : (audition.type.trim().isNotEmpty ? audition.type.trim() : 'Casting');
+
+    final platform = project.platform.trim();
+    final location = project.location.trim();
+    final shootDateText =
+        _formatShootDates(project.shootStartDate, project.shootWrapDate);
+    final deadlineText = _formatDeadline(project.lastDateToRespond);
+    final isClosingSoon = _isClosingSoon(project.lastDateToRespond);
+
+    final isCompleted = _AuditionStatusHelper.isCompleted(audition);
+    final isInProgress =
+        !isCompleted && _AuditionStatusHelper.isInProgress(audition);
+
+    final Color statusColor;
+    final String statusLabel;
+    if (isCompleted) {
+      statusColor = const Color(0xFF8E8E93);
+      statusLabel = 'Closed';
+    } else if (isInProgress) {
+      statusColor = const Color(0xFF00D26A);
+      statusLabel = 'In Progress';
+    } else {
+      statusColor = const Color(0xFFFE931E);
+      statusLabel = 'Open';
+    }
+
     final submittedRoles = _submittedRolesForCurrentTalent();
     final roleCount = submittedRoles.length;
     final avatars = submittedRoles
         .expand((role) => role.selectedTalents)
         .whereType<dynamic>()
-        .take(4)
         .toList();
+
+    final displayAvatars = avatars.take(3).toList();
+    final extraCount = avatars.length > 3 ? avatars.length - 3 : 0;
+    final totalAvatarItems = displayAvatars.length + (extraCount > 0 ? 1 : 0);
     final avatarStackWidth =
-        avatars.isEmpty ? 0.0 : 28.0 + ((avatars.length - 1) * 23.0);
+        totalAvatarItems == 0 ? 0.0 : 28.0 + ((totalAvatarItems - 1) * 18.0);
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         onTap: () {
           Navigator.push(
             context,
@@ -471,125 +559,411 @@ class _TalentAuditionListCard extends StatelessWidget {
             ),
           );
         },
-        child: Container(
-          padding: const EdgeInsets.all(14),
+        child: Ink(
+          padding: EdgeInsets.all(isTablet ? 20 : 16),
           decoration: BoxDecoration(
-            color: const Color(0xFF1D1D1D),
-            borderRadius: BorderRadius.circular(18),
-            boxShadow: const [
+            color: const Color(0xFF1B1B24),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: Colors.white.withOpacity(0.08),
+              width: 1.0,
+            ),
+            boxShadow: [
               BoxShadow(
-                color: Color(0x33000000),
-                blurRadius: 10,
-                offset: Offset(0, 6),
-              )
+                color: Colors.black.withOpacity(0.35),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
             ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Top Row: Category tag and Status chip
               Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(
-                    child: Text(
-                      displayTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: screenWidth * 0.05,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 4.5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.06),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.white.withOpacity(0.10),
+                        width: 1.0,
                       ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.movie_creation_outlined,
+                          color: Color(0xFFFE931E),
+                          size: 13,
+                        ),
+                        const SizedBox(width: 5),
+                        ConstrainedBox(
+                          constraints:
+                              BoxConstraints(maxWidth: screenWidth * 0.45),
+                          child: Text(
+                            tag,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 11,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  // from org side need a buton that click need to select multiple accepted only talent status as selected and update the audition that need like ui side is
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 9, vertical: 4.5),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF00D26A).withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Text(
-                      tag,
-                      style: TextStyle(
-                        color: const Color(0xFF00D26A),
-                        fontWeight: FontWeight.w600,
-                        fontSize: screenWidth * 0.025,
+                      color: statusColor.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: statusColor.withOpacity(0.28),
+                        width: 1.0,
                       ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: statusColor,
+                            boxShadow: [
+                              BoxShadow(
+                                color: statusColor.withOpacity(0.6),
+                                blurRadius: 4,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          statusLabel,
+                          style: TextStyle(
+                            color: statusColor,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 12),
+              // Title
+              Text(
+                displayTitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: isTablet ? 20 : 17,
+                  letterSpacing: -0.2,
+                  height: 1.25,
+                ),
+              ),
+              // Optional Platform & Location Row
+              if (platform.isNotEmpty || location.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    if (platform.isNotEmpty) ...[
+                      const Icon(Icons.tv_rounded,
+                          size: 13, color: Colors.white54),
+                      const SizedBox(width: 4),
+                      Text(
+                        platform,
+                        style: const TextStyle(
+                            color: Colors.white60, fontSize: 12),
+                      ),
+                    ],
+                    if (platform.isNotEmpty && location.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          '•',
+                          style: TextStyle(
+                              color: Colors.white.withOpacity(0.3)),
+                        ),
+                      ),
+                    if (location.isNotEmpty) ...[
+                      const Icon(Icons.place_outlined,
+                          size: 13, color: Colors.white54),
+                      const SizedBox(width: 3),
+                      Expanded(
+                        child: Text(
+                          location,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white60, fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+              const SizedBox(height: 14),
+              // Info Grid (Shoot Date & Deadline)
               Row(
                 children: [
-                  const Icon(Icons.calendar_today_outlined,
-                      color: Colors.white54, size: 14),
-                  const SizedBox(width: 6),
-                  GradientColorize(
-                    child: Text(
-                      eventDate,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: screenWidth * 0.03,
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF14141B),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Colors.white.withOpacity(0.05),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color:
+                                  const Color(0xFFFE931E).withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Icon(
+                              Icons.calendar_month_rounded,
+                              color: Color(0xFFFE931E),
+                              size: 15,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'SHOOT DATE',
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.38),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  shootDateText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF14141B),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Colors.white.withOpacity(0.05),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: (isClosingSoon
+                                      ? const Color(0xFFFF5E00)
+                                      : Colors.white)
+                                  .withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              Icons.hourglass_top_rounded,
+                              color: isClosingSoon
+                                  ? const Color(0xFFFF5E00)
+                                  : Colors.white70,
+                              size: 15,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'DEADLINE',
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.38),
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  deadlineText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isClosingSoon
+                                        ? const Color(0xFFFF8A48)
+                                        : Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
+              Container(
+                height: 1,
+                color: Colors.white.withOpacity(0.06),
+              ),
+              const SizedBox(height: 12),
+              // Bottom Row: Avatars, Role Count & Action Button
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        'Closes  ',
-                        style: TextStyle(
-                          color: Colors.grey[500],
-                          fontSize: screenWidth * 0.023,
-                        ),
+                  if (avatars.isNotEmpty) ...[
+                    SizedBox(
+                      width: avatarStackWidth,
+                      height: 28,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          for (int i = 0; i < displayAvatars.length; i++)
+                            Positioned(
+                              left: i * 18.0,
+                              child: ProfileImageWidget(
+                                imageUrl: _safeImageUrl(displayAvatars[i]),
+                                size: 28,
+                                autoTabletAdapt: false,
+                                borderColor: const Color(0xFF1B1B24),
+                                borderWidth: 2.0,
+                              ),
+                            ),
+                          if (extraCount > 0)
+                            Positioned(
+                              left: displayAvatars.length * 18.0,
+                              child: Container(
+                                width: 28,
+                                height: 28,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: const Color(0xFF262634),
+                                  border: Border.all(
+                                    color: const Color(0xFF1B1B24),
+                                    width: 2.0,
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  '+$extraCount',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
-                      GradientColorize(
-                        child: Text(
-                          closeDate,
-                          style: TextStyle(
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 9, vertical: 4.5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.06),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.white.withOpacity(0.08),
+                        width: 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.theater_comedy_rounded,
+                          size: 13,
+                          color: Color(0xFFFE931E),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '$roleCount ${roleCount == 1 ? 'Role' : 'Roles'}',
+                          style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w600,
-                            fontSize: screenWidth * 0.028,
+                            fontSize: 11.5,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(
-                    width: avatarStackWidth,
-                    height: 28,
-                    child: Stack(
-                      children: [
-                        for (int i = 0; i < avatars.length; i++)
-                          Positioned(
-                            left: i * 23,
-                            child: CircleAvatar(
-                              radius: 14,
-                              backgroundColor: Colors.grey[700],
-                              backgroundImage: _safeImageProvider(avatars[i]),
-                              child: _safeImageProvider(avatars[i]) == null
-                                  ? const Icon(Icons.person, size: 11)
-                                  : null,
-                            ),
-                          ),
                       ],
                     ),
                   ),
-                  GradientColorize(
-                    child: Text(
-                      '$roleCount Roles',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: screenWidth * 0.025,
+                  const Spacer(),
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFFE931E), Color(0xFFFF5E00)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
                       ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFFE931E).withOpacity(0.35),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.arrow_forward_rounded,
+                      color: Colors.white,
+                      size: 16,
                     ),
                   ),
                 ],
@@ -603,8 +977,8 @@ class _TalentAuditionListCard extends StatelessWidget {
 
   String _formatDate(String? iso) {
     if (iso == null || iso.trim().isEmpty) return 'TBD';
-    final date = DateTime.tryParse(iso);
-    if (date == null) return iso;
+    final date = DateTime.tryParse(iso.trim());
+    if (date == null) return iso.trim();
     const months = <String>[
       'Jan',
       'Feb',
@@ -622,10 +996,68 @@ class _TalentAuditionListCard extends StatelessWidget {
     return '${months[date.month - 1]} ${date.day}';
   }
 
-  ImageProvider? _safeImageProvider(dynamic talent) {
-    final image = (talent?.image ?? '').toString().trim();
-    if (image.isEmpty || image.toLowerCase() == 'null') return null;
-    return NetworkImage(image);
+  String _formatShootDates(String? startIso, String? wrapIso) {
+    final start = _formatDate(startIso);
+    final wrap = _formatDate(wrapIso);
+    if (start == 'TBD' && wrap == 'TBD') return 'To be announced';
+    if (start != 'TBD' && wrap != 'TBD') {
+      if (start == wrap) return start;
+      return '$start - $wrap';
+    }
+    return start != 'TBD' ? start : wrap;
+  }
+
+  String _formatDeadline(String? lastDateIso) {
+    if (lastDateIso == null || lastDateIso.trim().isEmpty) {
+      return 'Rolling basis';
+    }
+    final parsed = DateTime.tryParse(lastDateIso.trim());
+    if (parsed == null) return lastDateIso.trim();
+    final formatted = _formatDate(lastDateIso);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(parsed.year, parsed.month, parsed.day);
+    final diffDays = target.difference(today).inDays;
+    if (diffDays == 0) return '$formatted (Today)';
+    if (diffDays == 1) return '$formatted (Tomorrow)';
+    if (diffDays > 1 && diffDays <= 5) return '$formatted ($diffDays d left)';
+    if (diffDays < 0) return '$formatted (Closed)';
+    return formatted;
+  }
+
+  bool _isClosingSoon(String? lastDateIso) {
+    if (lastDateIso == null || lastDateIso.trim().isEmpty) return false;
+    final parsed = DateTime.tryParse(lastDateIso.trim());
+    if (parsed == null) return false;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(parsed.year, parsed.month, parsed.day);
+    final diffDays = target.difference(today).inDays;
+    return diffDays >= 0 && diffDays <= 3;
+  }
+
+  String? _safeImageUrl(dynamic talent) {
+    if (talent == null) return null;
+    if (talent is TalentModel) {
+      if (talent.profileImage.trim().isNotEmpty &&
+          talent.profileImage.trim().toLowerCase() != 'null') {
+        return talent.profileImage.trim();
+      }
+      if (talent.image.trim().isNotEmpty &&
+          talent.image.trim().toLowerCase() != 'null') {
+        return talent.image.trim();
+      }
+      return null;
+    }
+    final profileImg = (talent?.profileImage ?? '').toString().trim();
+    if (profileImg.isNotEmpty && profileImg.toLowerCase() != 'null') {
+      return profileImg;
+    }
+    final img = (talent?.image ?? '').toString().trim();
+    if (img.isNotEmpty && img.toLowerCase() != 'null') {
+      return img;
+    }
+    return null;
   }
 }
 

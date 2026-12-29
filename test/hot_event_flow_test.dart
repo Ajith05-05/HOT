@@ -162,7 +162,7 @@ const List<HotEventFlowCase> hotEventFlowCatalog = [
     preconditions: 'submitEvent returned created event id.',
     action: 'System sends notifications (automatic).',
     expectedResult:
-        'Each selected talent: "New event request" / "{eventName} event is created".',
+        'Each selected talent: "New Event Request" / "You have received a new event request for {eventName}".',
     source: 'event_flow_helpers.dart _sendEventCreatedNotifications',
     // need to check notification
   ),
@@ -570,11 +570,12 @@ const List<HotEventFlowCase> hotEventFlowCatalog = [
     actor: HotActor.talent,
     phase: 'Tagged on event',
     preconditions: 'Org included this talent in talent_details at create.',
-    action: 'Receive org event notification; appear on public event page.',
+    action:
+        'Receive org event notification; open My Events > Assigned; appear on public event page.',
     expectedResult:
-        'Talent is listed with activity description. No Requested/Interested order unless org also uses private booking.',
+        'Event is listed on the Assigned tab (upcoming first, then completed) with the talent\'s own activity description; tapping opens the event detail. Talent is also listed on the public event page. No Requested/Interested order unless org also uses private booking.',
     source:
-        'org_event_provider.dart, create_event_screen.dart Talents & Activity',
+        'org_event_provider.dart, create_event_screen.dart Talents & Activity, talent_assigned_events_tab.dart',
   ),
   HotEventFlowCase(
     id: 'HOT-OT-02',

@@ -1,14 +1,19 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/event_category_model.dart';
 import 'package:house_of_talent/models/order_model.dart';
+import 'package:house_of_talent/providers/pre_selected_talent_provider.dart';
+import 'package:house_of_talent/screens/events/create_event_step1_screen.dart';
 import 'package:house_of_talent/screens/events/events_providers.dart';
 import 'package:house_of_talent/screens/events/event_history_screen.dart';
+import 'package:house_of_talent/screens/talent/talent_assigned_events_tab.dart';
 import 'package:house_of_talent/screens/talent/talent_find_new_pr_screen.dart';
 import 'package:house_of_talent/screens/talent/work_request_detail_screen.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
+import 'package:house_of_talent/services/notifications/notification_service.dart';
 import 'package:house_of_talent/services/order_services.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
@@ -26,6 +31,9 @@ class TalentWorkScreen extends ConsumerStatefulWidget {
 
 class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
     with TickerProviderStateMixin {
+  /// Org-created events the talent was assigned to; it loads its own data.
+  static const int _assignedTabIndex = 3;
+
   late TabController _tabController;
   late TabController _interestedSubTabController;
   List<dynamic> _requestedOrders = [];
@@ -37,11 +45,12 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
   int _previousTabIndex = 0;
   int _interestedSubTabIndex = 0; // 0 = Interested, 1 = Declined
   int? _selectedCategoryId;
+  StreamSubscription<int>? _orderRefreshSub;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _interestedSubTabController = TabController(length: 2, vsync: this);
 
     // Listen to main tab changes
@@ -49,6 +58,7 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
       if (!_tabController.indexIsChanging &&
           _tabController.index != _previousTabIndex) {
         _previousTabIndex = _tabController.index;
+        if (_tabController.index == _assignedTabIndex) return;
         setState(() {
           _isLoadingOrders = true;
           _requestedOrders = [];
@@ -71,6 +81,11 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
     });
 
     _fetchTalentOrders();
+    _orderRefreshSub =
+        PushNotificationService.orderRefreshStream.listen((_) {
+      if (!mounted) return;
+      _fetchTalentOrders();
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(eventCategoriesStateProvider.notifier).fetchEventCategories();
@@ -79,6 +94,7 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
 
   @override
   void dispose() {
+    _orderRefreshSub?.cancel();
     _tabController.dispose();
     _interestedSubTabController.dispose();
     super.dispose();
@@ -278,8 +294,50 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
               "⚠️ Unable to send customer status notification from TalentWorkScreen: customer_id/order_id missing.");
         }
 
+        // Notify assigned PR so PRWorkDetailScreen updates live and unlocks Talent chat
+        if (orderId != null) {
+          final prDetailsVal = order['pr_details'];
+          final List<dynamic> prList = prDetailsVal is List
+              ? prDetailsVal
+              : prDetailsVal is Map
+                  ? [prDetailsVal]
+                  : const [];
+          final Set<int> prIdsToNotify = {};
+          for (final entry in prList) {
+            if (entry is! Map) continue;
+            final status =
+                (entry['status'] ?? '').toString().toLowerCase().trim();
+            final id = int.tryParse(entry['id']?.toString() ?? '');
+            if (id != null &&
+                id > 0 &&
+                (status == 'accept' ||
+                    status == 'accepted' ||
+                    status == 'requested' ||
+                    status == 'pending')) {
+              prIdsToNotify.add(id);
+            }
+          }
+          final legacyPr =
+              int.tryParse(order['publicrelation_id']?.toString() ?? '');
+          if (legacyPr != null && legacyPr > 0) {
+            prIdsToNotify.add(legacyPr);
+          }
+          for (final prId in prIdsToNotify) {
+            await EventNotificationService.sendOrderStatusNotificationToPR(
+              prId: prId,
+              orderId: orderId,
+              eventId: eventId,
+              eventName: eventNameForNotification,
+              isAccepted: isAccept,
+              senderName: senderName,
+              senderImage: senderImage,
+            );
+          }
+        }
+
         // Show success message
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           SnackBar(
             content: Text(
               isAccept
@@ -310,7 +368,8 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
           });
         }
       } else {
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           SnackBar(
             content: Text(
               parsedResponse['message'] ?? 'Failed to update status',
@@ -323,7 +382,8 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
       print('Error updating status: $e');
       if (!mounted) return;
 
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(
           content: Text(
             'Could not update work request. Please try again.',
@@ -344,7 +404,7 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
   }
 
   bool _isRequestedStatus(String key) =>
-      key == 'requested' || key == 'request pending'; 
+      key == 'requested' || key == 'request pending';
 
   bool _isInterestedStatus(String key) =>
       key == 'interested' || key == 'payment requested' || key == 'approved';
@@ -447,7 +507,7 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
           ? SizedBox(
               width: screenWidth * 0.24,
               height: 30.h,
-              child:  Center(
+              child: Center(
                 child: SizedBox(
                   width: 14.w,
                   height: 14.h,
@@ -513,6 +573,8 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
     final size = MediaQuery.of(context).size;
     final screenWidth = size.width;
     final screenHeight = size.height;
+    final isTablet = screenWidth > 600;
+    const contentMaxWidth = 720.0;
     final categoriesState = ref.watch(eventCategoriesStateProvider);
 
     return Container(
@@ -521,153 +583,212 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
       ),
       child: SafeArea(
         top: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
           children: [
-            // Subtitle with category filter
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Manage all event-related requests',
-                      style: TextStyle(
-                        color: Colors.grey[400],
-                        fontSize: screenWidth * 0.04,
-                      ),
-                      textScaleFactor: 1.0,
-                    ),
-                  ),
-                  SizedBox(width: screenWidth * 0.02),
-                  SizedBox(
-                    width: screenWidth * 0.30,
-                    child: _buildCategoryDropdown(
-                      screenWidth,
-                      categoriesState,
-                    ),
-                  ),
-                  SizedBox(width: screenWidth * 0.02),
-                  GestureDetector(
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) =>
-                              const TalentEventHistoryScreen(),
-                        ),
-                      );
-                    },
-                    child: Container(
-                      padding: EdgeInsets.all(screenWidth * 0.025),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF2A2A2A),
-                        borderRadius: BorderRadius.circular(10.r),
-                      ),
-                      child: Icon(
-                        Icons.history,
-                        color: Colors.white,
-                        size: screenWidth * 0.055,
-                      ),
-                    ),
-                  ),
-                ],
-              ), 
+            Align(
+              alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isTablet ? contentMaxWidth : double.infinity,
             ),
-            // Padding(
-            //   padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-            //   child: Divider(
-            //     color: const Color(0xFF484848),
-            //     thickness: 1,
-            //   ),
-            // ),
-
-            SizedBox(height: screenHeight * 0.02),
-
-            // Tabs
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
-              child: Container(
-                height: screenHeight * 0.05,
-                // decoration: BoxDecoration(
-                //   color: const Color(0xFF2A2A2A),
-                //   borderRadius: BorderRadius.circular(25),
-                // ),
-                child: AnimatedBuilder(
-                  animation: _tabController,
-                  builder: (context, _) {
-                    return TabBar(
-                      controller: _tabController,
-                      indicator: const BoxDecoration(),
-                      indicatorColor: Colors.transparent,
-                      indicatorWeight: 0,
-                      labelColor: Colors.white,
-                      unselectedLabelColor: Colors.grey[400],
-                      dividerColor: Colors.transparent,
-                      tabs: [
-                        _buildWorkTab(
-                          index: 0,
-                          icon: Icons.person,
-                          label: 'Request',
-                          screenWidth: screenWidth,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Subtitle with category filter
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: isTablet ? 20.0 : screenWidth * 0.04),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Manage all event-related requests',
+                          style: TextStyle(
+                            color: Colors.grey[400],
+                            fontSize: isTablet ? 15.0 : screenWidth * 0.04,
+                          ),
+                          textScaleFactor: 1.0,
                         ),
-                        _buildWorkTab(
-                          index: 1,
-                          icon: Icons.check_circle,
-                          label: 'Interested',
-                          screenWidth: screenWidth,
+                      ),
+                      SizedBox(width: isTablet ? 12.0 : screenWidth * 0.02),
+                      SizedBox(
+                        width: isTablet ? 180.0 : screenWidth * 0.30,
+                        child: _buildCategoryDropdown(
+                          screenWidth,
+                          categoriesState,
                         ),
-                        _buildWorkTab(
-                          index: 2,
-                          icon: Icons.calendar_month_sharp,
-                          label: 'Confirm',
-                          screenWidth: screenWidth,
+                      ),
+                      SizedBox(width: isTablet ? 12.0 : screenWidth * 0.02),
+                      GestureDetector(
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) =>
+                                  const TalentEventHistoryScreen(),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          padding: EdgeInsets.all(
+                              isTablet ? 10.0 : screenWidth * 0.025),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2A2A2A),
+                            borderRadius: BorderRadius.circular(10.r),
+                          ),
+                          child: Icon(
+                            Icons.history,
+                            color: Colors.white,
+                            size: isTablet ? 22.0 : screenWidth * 0.055,
+                          ),
                         ),
-                      ],
-                    );
-                  },
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ),
 
-            Padding(
-              padding:  EdgeInsets.all(8.w),
-              child: Divider(
-                thickness: .5,
-                color: Colors.grey,
-              ),
-            ),
+                SizedBox(height: isTablet ? 14.0 : screenHeight * 0.02),
 
-            // Content
-            Expanded(
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  _buildOrdersList(
-                    _filterOrdersByCategory(_requestedOrders),
-                    screenWidth,
-                    screenHeight,
-                    false,
-                    true, // isRequested = true
+                // Tabs
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: isTablet ? 20.0 : screenWidth * 0.04),
+                  child: Container(
+                    height: isTablet ? 46.0 : screenHeight * 0.05,
+                    child: AnimatedBuilder(
+                      animation: _tabController,
+                      builder: (context, _) {
+                        return TabBar(
+                          controller: _tabController,
+                          indicator: const BoxDecoration(),
+                          indicatorColor: Colors.transparent,
+                          indicatorWeight: 0,
+                          labelPadding: EdgeInsets.symmetric(
+                            horizontal: isTablet ? 12.0 : screenWidth * 0.01,
+                          ),
+                          labelColor: Colors.white,
+                          unselectedLabelColor: Colors.grey[400],
+                          dividerColor: Colors.transparent,
+                          tabs: [
+                            _buildWorkTab(
+                              index: 0,
+                              icon: Icons.person,
+                              label: 'Request',
+                              screenWidth: screenWidth,
+                              isTablet: isTablet,
+                            ),
+                            _buildWorkTab(
+                              index: 1,
+                              icon: Icons.check_circle,
+                              label: 'Interested',
+                              screenWidth: screenWidth,
+                              isTablet: isTablet,
+                            ),
+                            _buildWorkTab(
+                              index: 2,
+                              icon: Icons.calendar_month_sharp,
+                              label: 'Confirm',
+                              screenWidth: screenWidth,
+                              isTablet: isTablet,
+                            ),
+                            _buildWorkTab(
+                              index: _assignedTabIndex,
+                              icon: Icons.event_available,
+                              label: 'Assigned',
+                              screenWidth: screenWidth,
+                              isTablet: isTablet,
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
-                  _buildInterestedTab(screenWidth, screenHeight),
-                  _buildOrdersList(
-                    _filterOrdersByCategory(_confirmedOrders),
-                    screenWidth,
-                    screenHeight,
-                    false,
-                    false,
+                ),
+
+                Padding(
+                  padding: EdgeInsets.all(8.w),
+                  child: const Divider(
+                    thickness: .5,
+                    color: Colors.grey,
                   ),
-                ],
-              ),
-            ),
-          ],
+                ),
+
+                // Content
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabController,
+                    children: [
+                      _buildOrdersList(
+                        _filterOrdersByCategory(_requestedOrders),
+                        screenWidth,
+                        screenHeight,
+                        false,
+                        true, // isRequested = true
+                        isTablet: isTablet,
+                      ),
+                      _buildInterestedTab(screenWidth, screenHeight,
+                          isTablet: isTablet),
+                      _buildOrdersList(
+                        _filterOrdersByCategory(_confirmedOrders),
+                        screenWidth,
+                        screenHeight,
+                        false,
+                        false,
+                        isTablet: isTablet,
+                      ),
+                      const TalentAssignedEventsTab(),
+                    ],
+                  ),
+                ),
+              ],
+          ),
         ),
       ),
-    );
+      Positioned(
+        right: isTablet ? 24 : 16,
+        bottom: isTablet ? 24 : 16,
+        child: GradientButton(
+          borderRadius: 999,
+          padding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: 12,
+          ),
+          onPressed: () {
+            final talentId = HiveStorageService.getProductId();
+            ref.read(preSelectedTalentIdProvider.notifier).state = talentId;
+            ref.read(preSelectedTalentCategoryProvider.notifier).state = null;
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const CreateEventStep1Screen(),
+              ),
+            );
+          },
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add, color: Colors.white, size: 20),
+              SizedBox(width: 6),
+              Text(
+                'Create Event',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  ),
+),
+);
   }
 
-  Widget _buildInterestedTab(double screenWidth, double screenHeight) {
+  Widget _buildInterestedTab(double screenWidth, double screenHeight,
+      {bool isTablet = false}) {
     // Get the filtered orders based on sub-tab selection
     final List<dynamic> filteredOrders = _filterOrdersByCategory(
       _interestedSubTabIndex == 0 ? _interestedOrders : _declinedOrders,
@@ -677,7 +798,7 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
       children: [
         // Sub-tab badges
         Padding(
-          padding:  EdgeInsets.fromLTRB(16.w, 0, 0, 8.h),
+          padding: EdgeInsets.fromLTRB(isTablet ? 20.0 : 16.w, 0, 0, 8.h),
           child: Row(
             children: List.generate(
               2,
@@ -685,13 +806,13 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                 final text = index == 0 ? "Interested" : "Rejected";
                 final isSelected = _interestedSubTabIndex == index;
                 return Padding(
-                  padding:  EdgeInsets.only(right: 8.w),
+                  padding: EdgeInsets.only(right: 8.w),
                   child: SelectableChip(
                     label: text,
                     isSelected: isSelected,
-                    padding:  EdgeInsets.symmetric(
-                      horizontal: 10.w,
-                      vertical: 8.h,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isTablet ? 14.0 : 10.w,
+                      vertical: isTablet ? 8.0 : 8.h,
                     ),
                     onTap: () {
                       _interestedSubTabController.animateTo(index);
@@ -702,7 +823,7 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
             ),
           ),
         ),
-        SizedBox(height: screenHeight * 0.005),
+        SizedBox(height: isTablet ? 8.0 : screenHeight * 0.005),
         // Orders list
         Expanded(
           child: _buildOrdersList(
@@ -711,41 +832,89 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
             screenHeight,
             _interestedSubTabIndex == 0,
             false,
+            isTablet: isTablet,
           ),
         ),
       ],
     );
   }
 
+  // Widget _buildWorkTab({
+  //   required int index,
+  //   required IconData icon,
+  //   required String label,
+  //   required double screenWidth,
+  //   bool isTablet = false,
+  // }) {
+  //   final selected =
+  //       (_tabController.animation?.value.round() ?? _tabController.index) ==
+  //           index;
+  //   final content = Row(
+  //     mainAxisSize: MainAxisSize.min,
+  //     children: [
+  //       Icon(icon, size: isTablet ? 20.0 : screenWidth * 0.045),
+  //       SizedBox(width: isTablet ? 6.0 : screenWidth * 0.01),
+  //       Flexible(
+  //         child: Text(
+  //           label,
+  //           style: TextStyle(
+  //             fontSize: isTablet ? 14.0 : screenWidth * 0.035,
+  //             fontWeight: FontWeight.bold,
+  //           ),
+  //           textScaler: const TextScaler.linear(1.0),
+  //           overflow: TextOverflow.ellipsis,
+  //         ),
+  //       ),
+  //     ],
+  //   );
+  //   return Tab(
+  //     child: selected ? GradientColorize(child: content) : content,
+  //   );
+  // }
+//
+
   Widget _buildWorkTab({
     required int index,
     required IconData icon,
     required String label,
     required double screenWidth,
+    bool isTablet = false,
   }) {
-    final selected =
-        (_tabController.animation?.value.round() ?? _tabController.index) ==
-            index;
-    final content = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: screenWidth * 0.045),
-        SizedBox(width: screenWidth * 0.01),
-        Flexible(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: screenWidth * 0.035,
-              fontWeight: FontWeight.bold,
-            ),
-            textScaler: const TextScaler.linear(1.0),
-            overflow: TextOverflow.ellipsis,
+    return AnimatedBuilder(
+      animation: _tabController.animation!,
+      builder: (context, child) {
+        final selected = _tabController.index == index;
+
+        final color = selected ? AppColors.rainbowAccent : Colors.white70;
+
+        return Tab(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: isTablet ? 20.0 : screenWidth * 0.045,
+                color: color,
+              ),
+              SizedBox(
+                width: isTablet ? 6.0 : screenWidth * 0.01,
+              ),
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: isTablet ? 14.0 : screenWidth * 0.035,
+                    fontWeight: FontWeight.bold,
+                    color: color,
+                  ),
+                  textScaler: const TextScaler.linear(1.0),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
           ),
-        ),
-      ],
-    );
-    return Tab(
-      child: selected ? GradientColorize(child: content) : content,
+        );
+      },
     );
   }
 
@@ -754,8 +923,9 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
     double screenWidth,
     double screenHeight,
     bool showFindPRButton,
-    bool isRequested,
-  ) {
+    bool isRequested, {
+    bool isTablet = false,
+  }) {
     if (_isLoadingOrders) {
       return const Center(
         child: GradientCircularProgressIndicator(),
@@ -771,11 +941,11 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
               'Error loading orders',
               style: TextStyle(
                 color: Colors.grey[400],
-                fontSize: screenWidth * 0.04,
+                fontSize: isTablet ? 16.0 : screenWidth * 0.04,
               ),
               textScaler: const TextScaler.linear(1.0),
             ),
-            SizedBox(height: screenHeight * 0.02),
+            SizedBox(height: isTablet ? 16.0 : screenHeight * 0.02),
             GradientButton(
               onPressed: _fetchTalentOrders,
               borderRadius: 20,
@@ -792,7 +962,7 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
           'No requests found',
           style: TextStyle(
             color: Colors.grey[400],
-            fontSize: screenWidth * 0.04,
+            fontSize: isTablet ? 16.0 : screenWidth * 0.04,
           ),
           textScaler: const TextScaler.linear(1.0),
         ),
@@ -803,18 +973,19 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
       final idB = int.tryParse(b['id'].toString()) ?? 0;
       return idB.compareTo(idA);
     });
+
     return Column(
       children: [
         if (isRequested) ...[
           Padding(
-            padding:  EdgeInsets.fromLTRB(16.w, 0, 0, 8.h),
+            padding: EdgeInsets.fromLTRB(isTablet ? 20.0 : 16.w, 0, 0, 8.h),
             child: Align(
               alignment: AlignmentGeometry.centerLeft,
               child: Text(
                 'New',
                 style: TextStyle(
                   color: Colors.white,
-                  fontSize: screenWidth * 0.045,
+                  fontSize: isTablet ? 18.0 : screenWidth * 0.045,
                   fontWeight: FontWeight.bold,
                 ),
                 textScaler: const TextScaler.linear(1.0),
@@ -823,14 +994,16 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
               ),
             ),
           ),
-          SizedBox(height: screenHeight * 0.005),
+          SizedBox(height: isTablet ? 6.0 : screenHeight * 0.005),
         ],
         Expanded(
           child: RefreshIndicator(
             onRefresh: _fetchTalentOrders,
             color: Colors.white,
             child: ListView.builder(
-              padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
+              padding: EdgeInsets.symmetric(
+                horizontal: isTablet ? 20.0 : screenWidth * 0.04,
+              ),
               itemCount: orders.length,
               itemBuilder: (context, index) {
                 final order = orders[index];
@@ -838,7 +1011,8 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                 final cardColor = getCycledColor(index, listColors);
 
                 return _buildOrderCard(order, screenWidth, screenHeight,
-                    showFindPRButton, cardColor, isRequested);
+                    showFindPRButton, cardColor, isRequested,
+                    isTablet: isTablet);
               },
             ),
           ),
@@ -854,13 +1028,9 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
 
   String eventTime = '';
   String eventCity = '';
-  Widget _buildOrderCard(
-      Map<String, dynamic> order,
-      double screenWidth,
-      double screenHeight,
-      bool showFindPRButton,
-      Color color,
-      bool isRequested) {
+  Widget _buildOrderCard(Map<String, dynamic> order, double screenWidth,
+      double screenHeight, bool showFindPRButton, Color color, bool isRequested,
+      {bool isTablet = false}) {
     final customerName = order['customer_name'] ?? 'Unknown';
     final customerProfileImage =
         (order['customer_profile_image'] as String?)?.trim();
@@ -947,8 +1117,8 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
         });
       },
       child: Container(
-        margin: EdgeInsets.only(bottom: screenHeight * 0.01),
-        padding: EdgeInsets.all(screenWidth * 0.04),
+        margin: EdgeInsets.only(bottom: isTablet ? 12.0 : screenHeight * 0.01),
+        padding: EdgeInsets.all(isTablet ? 16.0 : screenWidth * 0.04),
         decoration: BoxDecoration(
             color: const Color(0xFF2A2A2A),
             borderRadius: BorderRadius.circular(20.r),
@@ -960,20 +1130,6 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
             )),
         child: Row(
           children: [
-            // Customer Profile Image
-            // ProfileImageWidget(
-            //   imageUrl: customerProfileImage?.isNotEmpty == true
-            //       ? customerProfileImage
-            //       : null,
-            //   size: screenWidth * 0.14,
-            //   backgroundColor: Colors.grey[800],
-            //   placeholderIcon: Icons.person,
-            //   placeholderIconColor: Colors.grey[600],
-            //   borderColor: Colors.white,
-            //   borderWidth: 1,
-            // ),
-            // SizedBox(width: screenWidth * 0.03),
-
             // Order Info
             Expanded(
               child: Column(
@@ -985,15 +1141,29 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                     children: [
                       Container(
                         decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(8.r),
-                            color: color),
+                          borderRadius: BorderRadius.circular(8.r),
+                          gradient: AppColors.rainbowGradient,
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppColors.rainbowAccent
+                                  .withValues(alpha: 0.3),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
                         child: Padding(
-                          padding:  EdgeInsets.fromLTRB(8.w, 6.h, 8.w, 6.h),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 10.w,
+                            vertical: 5.h,
+                          ),
                           child: Text(
                             eventType,
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: screenWidth * 0.03,
+                              fontSize: isTablet ? 12.0 : screenWidth * 0.03,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
                             ),
                             textScaler: const TextScaler.linear(1.0),
                           ),
@@ -1003,8 +1173,8 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                         Text(
                           'Notes(1)',
                           style: TextStyle(
-                            color: Color(0xffFF8D28),
-                            fontSize: screenWidth * 0.03,
+                            color: const Color(0xffFF8D28),
+                            fontSize: isTablet ? 13.0 : screenWidth * 0.03,
                           ),
                           textScaler: const TextScaler.linear(1.0),
                         ),
@@ -1012,35 +1182,34 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                     ],
                   ),
 
-                  SizedBox(height: screenHeight * 0.005),
+                  SizedBox(height: isTablet ? 6.0 : screenHeight * 0.005),
 
                   // Event Name
                   Text(
                     '$formattedDate | $eventTime',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: screenWidth * 0.04,
-                      // fontWeight: FontWeight.bold,
+                      fontSize: isTablet ? 16.0 : screenWidth * 0.04,
                     ),
                     textScaler: const TextScaler.linear(1.0),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
 
-                  SizedBox(height: screenHeight * 0.005),
+                  SizedBox(height: isTablet ? 6.0 : screenHeight * 0.005),
 
                   // Event Date
                   Text(
                     eventName,
                     style: TextStyle(
                       color: Colors.grey,
-                      fontSize: screenWidth * 0.035,
+                      fontSize: isTablet ? 14.0 : screenWidth * 0.035,
                       fontWeight: FontWeight.w600,
                     ),
                     textScaler: const TextScaler.linear(1.0),
                   ),
 
-                  SizedBox(height: screenHeight * 0.01),
+                  SizedBox(height: isTablet ? 10.0 : screenHeight * 0.01),
 
                   // Event Preview
                   Row(
@@ -1050,19 +1219,23 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                         flex: 1,
                         child: Row(
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.location_on_sharp,
                               color: Colors.grey,
                             ),
-                            Text(
-                              eventCity,
-                              style: TextStyle(
-                                color: Colors.grey[200],
-                                fontSize: screenWidth * 0.03,
+                            SizedBox(width: 4.w),
+                            Expanded(
+                              child: Text(
+                                eventCity,
+                                style: TextStyle(
+                                  color: Colors.grey[200],
+                                  fontSize:
+                                      isTablet ? 13.0 : screenWidth * 0.03,
+                                ),
+                                textScaler: const TextScaler.linear(1.0),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              textScaler: const TextScaler.linear(1.0),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
@@ -1082,7 +1255,9 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                                     backgroundColor: Colors.grey,
                                     foregroundColor: Colors.white,
                                     padding: EdgeInsets.symmetric(
-                                      vertical: screenHeight * 0.012,
+                                      vertical: isTablet
+                                          ? 10.0
+                                          : screenHeight * 0.012,
                                     ),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(10.r),
@@ -1091,14 +1266,16 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                                   child: Text(
                                     'Decline',
                                     style: TextStyle(
-                                      fontSize: screenWidth * 0.035,
+                                      fontSize:
+                                          isTablet ? 13.0 : screenWidth * 0.035,
                                       fontWeight: FontWeight.w600,
                                     ),
                                     textScaler: const TextScaler.linear(1.0),
                                   ),
                                 ),
                               ),
-                              SizedBox(width: screenWidth * 0.03),
+                              SizedBox(
+                                  width: isTablet ? 12.0 : screenWidth * 0.03),
                               Expanded(
                                 flex: 3,
                                 child: ElevatedButton(
@@ -1148,7 +1325,9 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                                     backgroundColor: const Color(0xFF16A34A),
                                     foregroundColor: Colors.white,
                                     padding: EdgeInsets.symmetric(
-                                      vertical: screenHeight * 0.012,
+                                      vertical: isTablet
+                                          ? 10.0
+                                          : screenHeight * 0.012,
                                     ),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(10.r),
@@ -1157,7 +1336,8 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
                                   child: Text(
                                     'View Details',
                                     style: TextStyle(
-                                      fontSize: screenWidth * 0.035,
+                                      fontSize:
+                                          isTablet ? 13.0 : screenWidth * 0.035,
                                       fontWeight: FontWeight.w600,
                                     ),
                                     textScaler: const TextScaler.linear(1.0),
@@ -1292,7 +1472,7 @@ class _RejectEventModalState extends State<_RejectEventModal> {
                         color: const Color(0xFF1B1B1D),
                         borderRadius: BorderRadius.circular(12.r),
                       ),
-                      child:  Icon(
+                      child: Icon(
                         Icons.chevron_left,
                         color: Color(0xFFE8E8E8),
                         size: 27.r,
@@ -1311,7 +1491,7 @@ class _RejectEventModalState extends State<_RejectEventModal> {
                     textAlign: TextAlign.center,
                   ),
                 ),
-                 SizedBox(width: 48.w),
+                SizedBox(width: 48.w),
               ],
             ),
             SizedBox(height: widget.screenHeight * 0.01),

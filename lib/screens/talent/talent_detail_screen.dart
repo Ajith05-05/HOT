@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:ui';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/main.dart';
@@ -17,6 +17,11 @@ import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:house_of_talent/widgets/selectable_chip.dart';
 import 'package:house_of_talent/widgets/shimmer_widgets.dart';
 import 'package:house_of_talent/widgets/social_platform_icon.dart';
+import 'package:intl/intl.dart' hide TextDirection;
+import 'package:house_of_talent/models/org_event_model.dart';
+import 'package:house_of_talent/providers/public_org_events_provider.dart';
+import 'package:house_of_talent/screens/events/user_org_event_detail_screen.dart';
+import 'package:house_of_talent/utils/org_event_seat_utils.dart';
 
 class TalentDetailScreen extends ConsumerStatefulWidget {
   final int talentId;
@@ -47,6 +52,9 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
     super.initState();
     _scrollController = ScrollController()..addListener(_handleScroll);
     _fetchTalentDetails();
+    Future.microtask(() {
+      ref.read(publicOrgEventsProvider.notifier).fetchEvents();
+    });
   }
 
   void _handleScroll() {
@@ -427,6 +435,13 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
         (HiveStorageService.getBusinessType() ?? '').toLowerCase().trim();
     final isOrgUser = businessType == 'org';
     final isOwnProfile = productId != null && productId == widget.talentId;
+    final publicOrgEventsState = ref.watch(publicOrgEventsProvider);
+    final assignedOrgEvents = publicOrgEventsState.events
+        .where((e) => e.hasTalent(widget.talentId))
+        .toList();
+    final hasAssignedEvents = assignedOrgEvents.isNotEmpty;
+    final hasAvailableEvents = availableEvents.isNotEmpty;
+    final canBook = !widget.hideBookNow && !isOrgUser;
     final hasGalleryImages = validAssets.isNotEmpty;
     final profileImageUrl =
         (_talentData!['profile_image']?.toString() ?? '').trim();
@@ -798,7 +813,7 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
                                     textBaseline: TextBaseline.alphabetic,
                                     children: [
                                       Text(
-                                        'Hot Rating - ',
+                                        'House Of Talent Rating - ',
                                         style: TextStyle(
                                           color: Colors.white,
                                           fontSize: isTablet
@@ -864,35 +879,35 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
                                   //   ),
                                   // ),
 
-                                  Padding(
-                                    padding: EdgeInsets.all(
-                                      screenWidth * 0.04,
-                                    ),
-                                    child: InkWell(
-                                      borderRadius:
-                                          BorderRadius.all(Radius.circular(10)),
-                                      onTap: () {
-                                        setState(() {
-                                          saveFlag = !saveFlag;
-                                        });
-                                      },
-                                      child: Container(
-                                        padding:
-                                            EdgeInsets.all(screenWidth * 0.01),
-                                        decoration: BoxDecoration(
-                                          color: saveFlag
-                                              ? AppColors.rainbowAccent
-                                              : Colors.transparent,
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                        ),
-                                        child: Image.asset(
-                                          'assets/images/saveflagicon.png',
-                                          scale: 4,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                                  // Padding(
+                                  //   padding: EdgeInsets.all(
+                                  //     screenWidth * 0.04,
+                                  //   ),
+                                  //   child: InkWell(
+                                  //     borderRadius:
+                                  //         BorderRadius.all(Radius.circular(10)),
+                                  //     onTap: () {
+                                  //       setState(() {
+                                  //         saveFlag = !saveFlag;
+                                  //       });
+                                  //     },
+                                  //     child: Container(
+                                  //       padding:
+                                  //           EdgeInsets.all(screenWidth * 0.01),
+                                  //       decoration: BoxDecoration(
+                                  //         color: saveFlag
+                                  //             ? AppColors.rainbowAccent
+                                  //             : Colors.transparent,
+                                  //         borderRadius:
+                                  //             BorderRadius.circular(10),
+                                  //       ),
+                                  //       child: Image.asset(
+                                  //         'assets/images/saveflagicon.png',
+                                  //         scale: 4,
+                                  //       ),
+                                  //     ),
+                                  //   ),
+                                  // ),
                                 ],
                               ),
                             )
@@ -915,10 +930,13 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
                             final textPainter = TextPainter(
                               text: textSpan,
                               maxLines: 4,
-                              textDirection: TextDirection.ltr,
+                              textDirection:
+                                  Directionality.maybeOf(context) ??
+                                      TextDirection.ltr,
                             )..layout(maxWidth: constraints.maxWidth);
 
                             final needsMore = textPainter.didExceedMaxLines;
+                            textPainter.dispose();
 
                             void toggleAbout() {
                               if (!needsMore) return;
@@ -1013,12 +1031,15 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
                                 _formatDateOfBirth(extended.dateOfBirth),
                               ),
                             if (extended.height.trim().isNotEmpty)
-                              _ProfileDetailRow('Height', extended.height),
+                              _ProfileDetailRow(
+                                  'Height',
+                                  // extended.height
+                                  '${extended.height} inches'),
                             if (extended.weightRange.trim().isNotEmpty)
                               _ProfileDetailRow(
-                                'Weight',
-                                extended.weightRange,
-                              ),
+                                  'Weight',
+                                  // extended.weightRange,
+                                  '${extended.weightRange} cm'),
                             if (extended.eyeColor.trim().isNotEmpty)
                               _ProfileDetailRow('Eye color', extended.eyeColor),
                             if (extended.skinTone.trim().isNotEmpty)
@@ -1161,10 +1182,42 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
                           ),
                         ],
 
-                        // Recent Events Section
+                        // Recent Events Section (Real Event Cards & Details)
+                        if (hasAssignedEvents) ...[
+                          _sectionDivider(screenHeight),
+                          _sectionTitle('RECENT EVENTS', screenWidth,
+                              isTablet: isTablet),
+                          SizedBox(height: screenHeight * 0.015),
+                          ...assignedOrgEvents.map(
+                            (event) => _buildAssignedEventCard(
+                              event,
+                              screenWidth,
+                              screenHeight,
+                              isTablet,
+                            ),
+                          ),
+                        ] else if (hasAvailableEvents) ...[
+                          _sectionDivider(screenHeight),
+                          _sectionTitle('RECENT & AVAILABLE EVENTS', screenWidth,
+                              isTablet: isTablet),
+                          SizedBox(height: screenHeight * 0.015),
+                          ...availableEvents
+                              .whereType<Map>()
+                              .map(
+                                (e) => _buildAvailableEventPackageCard(
+                                  Map<String, dynamic>.from(e),
+                                  screenWidth,
+                                  screenHeight,
+                                  isTablet,
+                                  canBook,
+                                ),
+                              ),
+                        ],
+
+                        // Event Gallery & Moments
                         if (hasGalleryImages) ...[
                           _sectionDivider(screenHeight),
-                          _sectionTitle('RECENT EVENT', screenWidth,
+                          _sectionTitle('EVENT MOMENTS & GALLERY', screenWidth,
                               isTablet: isTablet),
                           SizedBox(height: screenHeight * 0.015),
                           GridView.builder(
@@ -1183,26 +1236,72 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
                               final asset = validAssets[index];
                               final imageUrl = asset['image_source'] as String?;
 
-                              return Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.grey[900],
-                                  borderRadius: BorderRadius.circular(15),
-                                  image: imageUrl != null && imageUrl.isNotEmpty
-                                      ? DecorationImage(
-                                          image: NetworkImage(imageUrl),
-                                          fit: BoxFit.cover,
-                                        )
-                                      : null,
-                                ),
-                                child: imageUrl == null || imageUrl.isEmpty
-                                    ? Center(
-                                        child: Icon(
-                                          Icons.camera_alt_outlined,
-                                          color: Colors.grey[700],
-                                          size: screenWidth * 0.1,
-                                        ),
-                                      )
+                              return GestureDetector(
+                                onTap: imageUrl != null && imageUrl.isNotEmpty
+                                    ? () => _openImagePreview(imageUrl, index)
                                     : null,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: Colors.grey[900],
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: Colors.white.withOpacity(0.08),
+                                      width: 1,
+                                    ),
+                                    image: imageUrl != null && imageUrl.isNotEmpty
+                                        ? DecorationImage(
+                                            image: NetworkImage(imageUrl),
+                                            fit: BoxFit.cover,
+                                          )
+                                        : null,
+                                  ),
+                                  child: Stack(
+                                    children: [
+                                      Positioned(
+                                        bottom: 0,
+                                        left: 0,
+                                        right: 0,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            borderRadius: const BorderRadius.vertical(
+                                              bottom: Radius.circular(16),
+                                            ),
+                                            gradient: LinearGradient(
+                                              begin: Alignment.bottomCenter,
+                                              end: Alignment.topCenter,
+                                              colors: [
+                                                Colors.black.withOpacity(0.75),
+                                                Colors.transparent,
+                                              ],
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Text(
+                                                'Moment #${index + 1}',
+                                                style: const TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                              const Icon(
+                                                Icons.fullscreen_rounded,
+                                                color: Colors.white70,
+                                                size: 16,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               );
                             },
                           ),
@@ -1228,61 +1327,88 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
                 height: 44,
                 // margin: EdgeInsets.only(left: screenWidth * 0.08),
                 child: ElevatedButton(
-                  onPressed: isOwnProfile
-                      ? null
-                      : () async {
-                          setState(() {
-                            loading = true;
-                          });
+                  onPressed: () async {
+                    setState(() {
+                      loading = true;
+                    });
 
-                          // Small delay for button press feedback
-                          await Future.delayed(
-                              const Duration(milliseconds: 300));
-                          if (!mounted) return;
-                          await ref
-                              .read(subscriptionProvider.notifier)
-                              .refreshSubscriptionPlan();
-                          final subsState = ref.read(subscriptionProvider);
-                          final hasActivePlan = subsState.hasActivePlan;
+                    // Talents (or when booking themselves) skip customer subscription checks
+                    if (isOwnProfile || businessType == 'talent') {
+                      ref
+                          .read(preSelectedTalentIdProvider.notifier)
+                          .state = widget.talentId;
+                      final cats = _talentData == null
+                          ? const <String>[]
+                          : _categoryLabels(_talentData!);
+                      if (cats.isNotEmpty) {
+                        ref
+                            .read(preSelectedTalentCategoryProvider.notifier)
+                            .state = cats.first;
+                      }
 
-                          if (hasActivePlan) {
-                            // Save the pre-selected talent ID and category for later validation
-                            ref
-                                .read(preSelectedTalentIdProvider.notifier)
-                                .state = widget.talentId;
-                            // Save category from talent data
-                            final cats = _talentData == null
-                                ? const <String>[]
-                                : _categoryLabels(_talentData!);
-                            if (cats.isNotEmpty) {
-                              final categoryName = cats.first;
-                              ref
-                                  .read(preSelectedTalentCategoryProvider
-                                      .notifier)
-                                  .state = categoryName;
-                            }
+                      if (!mounted) return;
+                      setState(() {
+                        loading = false;
+                      });
 
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    const CreateEventStep1Screen(),
-                              ),
-                            );
-                          } else {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const ChoosePlanScreen(),
-                              ),
-                            );
-                          }
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              const CreateEventStep1Screen(),
+                        ),
+                      );
+                      return;
+                    }
 
-                          if (!mounted) return;
-                          setState(() {
-                            loading = false;
-                          });
-                        },
+                    // Small delay for button press feedback
+                    await Future.delayed(
+                        const Duration(milliseconds: 300));
+                    if (!mounted) return;
+                    await ref
+                        .read(subscriptionProvider.notifier)
+                        .refreshSubscriptionPlan();
+                    final subsState = ref.read(subscriptionProvider);
+                    final hasActivePlan = subsState.hasActivePlan;
+
+                    if (hasActivePlan) {
+                      // Save the pre-selected talent ID and category for later validation
+                      ref
+                          .read(preSelectedTalentIdProvider.notifier)
+                          .state = widget.talentId;
+                      // Save category from talent data
+                      final cats = _talentData == null
+                          ? const <String>[]
+                          : _categoryLabels(_talentData!);
+                      if (cats.isNotEmpty) {
+                        final categoryName = cats.first;
+                        ref
+                            .read(preSelectedTalentCategoryProvider
+                                .notifier)
+                            .state = categoryName;
+                      }
+
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              const CreateEventStep1Screen(),
+                        ),
+                      );
+                    } else {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const ChoosePlanScreen(),
+                        ),
+                      );
+                    }
+
+                    if (!mounted) return;
+                    setState(() {
+                      loading = false;
+                    });
+                  },
                   style: ElevatedButton.styleFrom(
                     backgroundColor:
                         loading ? Colors.transparent : AppColors.rainbowAccent,
@@ -1297,8 +1423,8 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
                   child: loading
                       ? const GradientCircularProgressIndicator()
                       : Text(
-                          isOwnProfile ? 'You' : 'Book Now',
-                          style: TextStyle(
+                          isOwnProfile ? 'Create Event' : 'Book Now',
+                          style: const TextStyle(
                             color: Colors.white,
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -1473,6 +1599,549 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
           fontSize: screenWidth * 0.035,
         ),
         textScaleFactor: 1.0,
+      ),
+    );
+  }
+
+  String _formatEventDate(String iso) {
+    try {
+      final dt = DateTime.parse(iso);
+      return DateFormat('d MMM yyyy').format(dt);
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  void _openImagePreview(String imageUrl, int index) {
+    showDialog(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (context) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Event Moment #${index + 1}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    child:
+                        const Icon(Icons.close, color: Colors.white, size: 20),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Image.network(
+                imageUrl,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const Center(
+                  child: Icon(Icons.broken_image,
+                      color: Colors.white54, size: 48),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAssignedEventCard(
+    OrgEventModel event,
+    double screenWidth,
+    double screenHeight,
+    bool isTablet,
+  ) {
+    final basics = event.eventBasics;
+    final venue = event.venueDetails;
+    final activity = (event.talentDetailFor(widget.talentId)?.activityDescription ??
+            '')
+        .trim();
+    final orgName = (event.organisation?.organisationName ?? '').trim();
+    final banners = basics?.resolvedBannerImages ?? const <String>[];
+    final imageUrl = banners.isNotEmpty ? banners.first : '';
+    final location = [
+      (venue?.venueName ?? '').trim(),
+      (venue?.city ?? '').trim(),
+    ].where((s) => s.isNotEmpty).join(', ');
+    final dates = event.eventDates.map(_formatEventDate).toList();
+    final eventId = parseOrgEventId(event.id);
+
+    return Container(
+      margin: EdgeInsets.only(bottom: screenHeight * 0.02),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF222232),
+            Color(0xFF161622),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: Colors.white.withOpacity(0.08),
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.35),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: eventId == null
+              ? null
+              : () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          UserOrgEventDetailScreen(eventId: eventId),
+                    ),
+                  );
+                },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Banner / Poster Image
+              if (imageUrl.isNotEmpty)
+                AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.network(
+                        imageUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const ColoredBox(
+                          color: Color(0xFF252525),
+                          child: Center(
+                            child: Icon(
+                              Icons.event_outlined,
+                              color: Colors.white24,
+                              size: 40,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              Colors.black.withOpacity(0.7),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Top Badges
+                      Positioned(
+                        top: 12,
+                        left: 12,
+                        right: 12,
+                        child: Row(
+                          children: [
+                            if ((basics?.eventType ?? '').isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  gradient: AppColors.rainbowGradient,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  basics!.eventType!.toUpperCase(),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ),
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withOpacity(0.65),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.2),
+                                  width: 1,
+                                ),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.verified,
+                                    color: Colors.greenAccent,
+                                    size: 13,
+                                  ),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'FEATURED',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+              // Event Details Body
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      event.displayTitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: isTablet ? 18 : 16,
+                        fontWeight: FontWeight.w700,
+                        height: 1.3,
+                      ),
+                    ),
+                    if (orgName.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Organized by $orgName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.6),
+                          fontSize: isTablet ? 13 : 12,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+
+                    // Dates
+                    if (dates.isNotEmpty) ...[
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.calendar_month_outlined,
+                            size: 16,
+                            color: AppColors.rainbowAccent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              dates.join(' • '),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+
+                    // Location
+                    if (location.isNotEmpty) ...[
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.location_on_outlined,
+                            size: 16,
+                            color: Colors.redAccent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              location,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+
+                    // Talent's Role / Activity Box
+                    if (activity.isNotEmpty) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.rainbowAccent.withOpacity(0.08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppColors.rainbowAccent.withOpacity(0.2),
+                            width: 1,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(
+                                  Icons.star_rounded,
+                                  color: AppColors.rainbowAccent,
+                                  size: 14,
+                                ),
+                                SizedBox(width: 4),
+                                Text(
+                                  'TALENT ROLE',
+                                  style: TextStyle(
+                                    color: AppColors.rainbowAccent,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              activity,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                height: 1.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+
+                    // Action: View Details link
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        Text(
+                          'View Event Details',
+                          style: TextStyle(
+                            color: AppColors.rainbowAccent,
+                            fontSize: isTablet ? 14 : 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          size: 12,
+                          color: AppColors.rainbowAccent,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAvailableEventPackageCard(
+    Map<String, dynamic> event,
+    double screenWidth,
+    double screenHeight,
+    bool isTablet,
+    bool canBook,
+  ) {
+    final name = (event['name'] ?? 'Event').toString().trim();
+    final details = event['details'] is Map
+        ? Map<String, dynamic>.from(event['details'])
+        : <String, dynamic>{};
+    final rawPrice = details['price'];
+    final price = rawPrice is int
+        ? rawPrice
+        : int.tryParse(rawPrice?.toString() ?? '') ?? 0;
+    final isNegotiable = details['negotiable'] == true;
+    final hasPhotobooth = details['selfie_in_photobooth'] == true;
+    final hasMultiCelebrity = details['along_mutilple_celebrity'] == true;
+
+    return Container(
+      margin: EdgeInsets.only(bottom: screenHeight * 0.015),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF222230),
+            Color(0xFF161622),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Colors.white.withOpacity(0.08),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.rainbowAccent.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.event_available_rounded,
+                  color: AppColors.rainbowAccent,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: isTablet ? 17 : 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (price > 0)
+                      Text(
+                        '₹${NumberFormat('#,##,###').format(price)} ${isNegotiable ? '(Negotiable)' : ''}',
+                        style: const TextStyle(
+                          color: AppColors.notice,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (canBook)
+                ElevatedButton(
+                  onPressed: () {
+                    ref.read(preSelectedTalentIdProvider.notifier).state =
+                        widget.talentId;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const CreateEventStep1Screen(),
+                      ),
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.rainbowAccent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  ),
+                  child: Text(
+                    (HiveStorageService.getProductId() == widget.talentId)
+                        ? 'Create Event'
+                        : 'Book',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13),
+                  ),
+                ),
+            ],
+          ),
+          if (hasPhotobooth || hasMultiCelebrity) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (hasPhotobooth)
+                  _featureBadge(
+                      'Selfie in Photobooth', Icons.camera_alt_outlined),
+                if (hasMultiCelebrity)
+                  _featureBadge('Multi-Celebrity Event', Icons.groups_outlined),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _featureBadge(String label, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.06),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: Colors.white70),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white70, fontSize: 11),
+          ),
+        ],
       ),
     );
   }

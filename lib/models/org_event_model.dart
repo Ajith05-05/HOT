@@ -43,6 +43,18 @@ class OrgEventModel {
 
   List<String> get eventDates => venueDetails?.eventDates ?? const <String>[];
 
+  /// The `talent_details` entry for [talentId] (talent product id), if the
+  /// organization assigned that talent to this event.
+  TalentDetails? talentDetailFor(int talentId) {
+    if (talentId <= 0) return null;
+    for (final talent in talentDetails ?? const <TalentDetails>[]) {
+      if (talent.id == talentId) return talent;
+    }
+    return null;
+  }
+
+  bool hasTalent(int talentId) => talentDetailFor(talentId) != null;
+
   factory OrgEventModel.fromJson(Map<String, dynamic> json) {
     final rawId = json['id'] ?? json['_id'];
     return OrgEventModel(
@@ -369,6 +381,11 @@ class TalentDetails {
   List<CategoryModel>? categories;
   String? activityDescription;
 
+  /// The talent's answer to the invite (`accepted` / `declined`); null until
+  /// they respond. Kept as stored so a model round-trip never rewrites it.
+  String? status;
+  String? respondedAt;
+
   TalentDetails({
     this.id,
     this.customerId,
@@ -377,7 +394,15 @@ class TalentDetails {
     this.assets,
     this.categories,
     this.activityDescription,
+    this.status,
+    this.respondedAt,
   });
+
+  bool get hasAccepted => _statusIs('accepted');
+  bool get hasDeclined => _statusIs('declined');
+
+  bool _statusIs(String value) =>
+      (status ?? '').trim().toLowerCase() == value;
 
   factory TalentDetails.fromJson(Map<String, dynamic> json) {
     return TalentDetails(
@@ -392,6 +417,8 @@ class TalentDetails {
           ?.map((e) => CategoryModel.fromJson(e))
           .toList(),
       activityDescription: json['activity_description'],
+      status: json['status']?.toString(),
+      respondedAt: json['responded_at']?.toString(),
     );
   }
 
@@ -404,6 +431,8 @@ class TalentDetails {
       'assets': assets?.map((e) => e.toJson()).toList(),
       'categories': categories?.map((e) => e.toJson()).toList(),
       'activity_description': activityDescription,
+      if ((status ?? '').trim().isNotEmpty) 'status': status,
+      if ((respondedAt ?? '').trim().isNotEmpty) 'responded_at': respondedAt,
     };
   }
 }

@@ -261,6 +261,7 @@ class ConcertTextField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final VoidCallback? onTap;
   final Widget? suffixIcon;
+  final String? errorText;
 
   const ConcertTextField({
     super.key,
@@ -273,36 +274,58 @@ class ConcertTextField extends StatelessWidget {
     this.onChanged,
     this.onTap,
     this.suffixIcon,
+    this.errorText,
   });
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      maxLines: maxLines,
-      maxLength: maxLength,
-      readOnly: readOnly,
-      keyboardType: keyboardType,
-      onChanged: onChanged,
-      onTap: onTap,
-      style: const TextStyle(color: Colors.white),
-      decoration: InputDecoration(
-        counterText: '',
-        suffixIcon: suffixIcon,
-        hintText: hintText,
-        hintStyle: const TextStyle(color: Colors.grey),
-        filled: true,
-        fillColor: readOnly ? const Color(0xFF25272B) : const Color(0xFF2F3135),
-        counterStyle: const TextStyle(color: Colors.white38, fontSize: 11),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF3F4248)),
+    final hasError = errorText != null && errorText!.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: controller,
+          maxLines: maxLines,
+          maxLength: maxLength,
+          readOnly: readOnly,
+          keyboardType: keyboardType,
+          onChanged: onChanged,
+          onTap: onTap,
+          style: const TextStyle(color: Colors.white),
+          decoration: InputDecoration(
+            counterText: '',
+            suffixIcon: suffixIcon,
+            hintText: hintText,
+            hintStyle: const TextStyle(color: Colors.grey),
+            filled: true,
+            fillColor: readOnly ? const Color(0xFF25272B) : const Color(0xFF2F3135),
+            counterStyle: const TextStyle(color: Colors.white38, fontSize: 11),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: hasError ? Colors.redAccent : const Color(0xFF3F4248),
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: hasError ? Colors.redAccent : const Color(0xFF3F4248),
+              ),
+            ),
+          ),
         ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF3F4248)),
-        ),
-      ),
+        if (hasError) ...[
+          const SizedBox(height: 4),
+          Text(
+            errorText!,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -312,6 +335,7 @@ class ConcertDropdownTile extends StatelessWidget {
   final String hintText;
   final VoidCallback? onTap;
   final bool showTrailingIcon;
+  final String? errorText;
 
   const ConcertDropdownTile({
     super.key,
@@ -319,36 +343,56 @@ class ConcertDropdownTile extends StatelessWidget {
     required this.hintText,
     required this.onTap,
     this.showTrailingIcon = true,
+    this.errorText,
   });
 
   @override
   Widget build(BuildContext context) {
     final hasValue = value.trim().isNotEmpty;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-        decoration: BoxDecoration(
-          color: const Color(0xFF2F3135),
+    final hasError = errorText != null && errorText!.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onTap,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFF3F4248)),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                hasValue ? value : hintText,
-                style: TextStyle(
-                  color: hasValue ? Colors.white : Colors.white54,
-                ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF2F3135),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: hasError ? Colors.redAccent : const Color(0xFF3F4248),
               ),
             ),
-            if (showTrailingIcon)
-              const Icon(Icons.keyboard_arrow_down, color: Colors.white70),
-          ],
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    hasValue ? value : hintText,
+                    style: TextStyle(
+                      color: hasValue ? Colors.white : Colors.white54,
+                    ),
+                  ),
+                ),
+                if (showTrailingIcon)
+                  const Icon(Icons.keyboard_arrow_down, color: Colors.white70),
+              ],
+            ),
+          ),
         ),
-      ),
+        if (hasError) ...[
+          const SizedBox(height: 4),
+          Text(
+            errorText!,
+            style: const TextStyle(
+              color: Colors.redAccent,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

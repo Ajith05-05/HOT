@@ -149,22 +149,38 @@ class _UserOrgEventDetailScreenState
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: SizedBox(
                 width: double.infinity,
-                height: 44,
-                child: ElevatedButton.icon(
-                  onPressed: () => _openBooking(event),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.notice,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    textStyle: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
+                height: 48,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFFFE931E).withValues(alpha: 0.35),
+                        blurRadius: 14,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: GradientButton(
+                    onPressed: () => _openBooking(event),
+                    borderRadius: 24,
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.confirmation_number_outlined,
+                            size: 16, color: Colors.white),
+                        SizedBox(width: 8),
+                        Text(
+                          'Book Tickets',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  icon: const Icon(Icons.confirmation_number_outlined, size: 14),
-                  label: const Text('Book Tickets'),
                 ),
               ),
             )
@@ -374,21 +390,41 @@ class _MetaRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(
-          icon,
-          size: 16,
-          color: accent ? AppColors.notice : Colors.white54,
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              color: accent ? AppColors.notice : Colors.white70,
-              fontSize: 13,
-              fontWeight: accent ? FontWeight.w600 : FontWeight.w400,
+        if (accent)
+          GradientColorize(
+            child: Icon(
+              icon,
+              size: 16,
+              color: Colors.white,
             ),
+          )
+        else
+          Icon(
+            icon,
+            size: 16,
+            color: Colors.white54,
           ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: accent
+              ? GradientColorize(
+                  child: Text(
+                    text,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                )
+              : Text(
+                  text,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
         ),
       ],
     );
@@ -403,19 +439,28 @@ class _ChipLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       decoration: BoxDecoration(
-        color: AppColors.notice.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.notice.withValues(alpha: 0.4)),
+        gradient: LinearGradient(
+          colors: AppColors.rainbowGradient.colors
+              .map((c) => c.withValues(alpha: 0.2))
+              .toList(),
+          stops: AppColors.rainbowGradient.stops,
+        ),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: const Color(0xFFFE931E).withValues(alpha: 0.5),
+        ),
       ),
-      child: Text(
-        label.toUpperCase(),
-        style: const TextStyle(
-          color: AppColors.notice,
-          fontSize: 11,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.6,
+      child: GradientColorize(
+        child: Text(
+          label.toUpperCase(),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.8,
+          ),
         ),
       ),
     );
@@ -438,19 +483,60 @@ class _SectionCard extends StatelessWidget {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF1E1E26),
+            Color(0xFF141418),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0xFF2C2C38),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
             child: Row(
               children: [
-                Icon(icon, color: AppColors.notice, size: 20),
-                const SizedBox(width: 10),
+                Container(
+                  width: 36,
+                  height: 36,
+                  padding: const EdgeInsets.all(1.5),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: AppColors.rainbowGradient.colors
+                          .map((c) => c.withValues(alpha: 0.8))
+                          .toList(),
+                      stops: AppColors.rainbowGradient.stops,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF17171D),
+                      borderRadius: BorderRadius.circular(8.5),
+                    ),
+                    child: Center(
+                      child: GradientColorize(
+                        child: Icon(icon, color: Colors.white, size: 18),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
                 Text(
                   title,
                   style: const TextStyle(
@@ -462,7 +548,7 @@ class _SectionCard extends StatelessWidget {
               ],
             ),
           ),
-          const Divider(height: 1, color: _border),
+          const Divider(height: 1, color: Color(0xFF282834)),
           Padding(
             padding: const EdgeInsets.all(16),
             child: child,
@@ -557,9 +643,15 @@ class _VenueBody extends StatelessWidget {
                 await launchUrl(uri, mode: LaunchMode.externalApplication);
               }
             },
-            icon: const Icon(Icons.map_outlined, size: 18),
-            label: const Text('Open in Maps'),
-            style: TextButton.styleFrom(foregroundColor: AppColors.notice),
+            icon: GradientColorize(
+              child: const Icon(Icons.map_outlined, size: 18, color: Colors.white),
+            ),
+            label: GradientColorize(
+              child: const Text(
+                'Open in Maps',
+                style: TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
+              ),
+            ),
           ),
         ],
       ],
@@ -579,12 +671,37 @@ class _LineupBody extends StatelessWidget {
         final name = (t.name ?? '').trim();
         final activity = (t.activityDescription ?? '').trim();
         return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(bottom: 12),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Icon(Icons.person_outline, color: _muted, size: 18),
-              const SizedBox(width: 8),
+              Container(
+                width: 38,
+                height: 38,
+                padding: const EdgeInsets.all(1.8),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: AppColors.rainbowGradient,
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFFE931E).withValues(alpha: 0.25),
+                      blurRadius: 8,
+                    ),
+                  ],
+                ),
+                child: CircleAvatar(
+                  backgroundColor: const Color(0xFF1E1E24),
+                  child: Text(
+                    name.isNotEmpty ? name[0].toUpperCase() : 'T',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -594,13 +711,16 @@ class _LineupBody extends StatelessWidget {
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w600,
+                        fontSize: 14,
                       ),
                     ),
-                    if (activity.isNotEmpty)
+                    if (activity.isNotEmpty) ...[
+                      const SizedBox(height: 2),
                       Text(
                         activity,
                         style: const TextStyle(color: _muted, fontSize: 12),
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -641,7 +761,7 @@ class _TicketsBody extends StatelessWidget {
               padding: EdgeInsets.only(bottom: 10),
               child: Text(
                 'Choose your seats on the next screen.',
-                style: TextStyle(color: _muted, fontSize: 12),
+                style: const TextStyle(color: _muted, fontSize: 12),
               ),
             ),
         ],
@@ -649,25 +769,61 @@ class _TicketsBody extends StatelessWidget {
           final tier = entry.value;
           final name = (tier.categoryName ?? 'Tier ${entry.key + 1}').trim();
           final price = tier.basePriceInr;
+          final color = tierColorForIndex(entry.key);
+
           return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    name,
-                    style: const TextStyle(color: Colors.white),
-                  ),
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF22222B),
+                    Color(0xFF17171D),
+                  ],
                 ),
-                if (price != null)
-                  Text(
-                    '₹${price.round()}',
-                    style: const TextStyle(
-                      color: AppColors.notice,
-                      fontWeight: FontWeight.w700,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: color.withValues(alpha: 0.35),
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-              ],
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      name,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                  if (price != null)
+                    GradientColorize(
+                      child: Text(
+                        '₹${price.round()}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           );
         }),

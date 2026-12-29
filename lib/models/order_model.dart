@@ -42,7 +42,10 @@ class OrderModel {
     required this.statusId,
     required this.price,
     required this.prId,
+    this.prDetails = const [],
   });
+
+  List<Map<String, dynamic>> prDetails;
 
   Map<String, dynamic> toMap() {
     return <String, dynamic>{
@@ -64,6 +67,7 @@ class OrderModel {
       'status_id': statusId,
       'talent_price': price, // Add price to the map
       'publicrelation_id': prId,
+      'pr_details': prDetails,
     };
   }
 
@@ -91,6 +95,14 @@ class OrderModel {
       statusId: map['status_id'] ?? 0,
       price: map['talent_price'] ?? 0,
       prId: map['publicrelation_id'] ?? 0,
+      prDetails: map['pr_details'] is List
+          ? (map['pr_details'] as List)
+              .whereType<Map>()
+              .map((entry) => Map<String, dynamic>.from(entry))
+              .toList()
+          : map['pr_details'] is Map
+              ? [Map<String, dynamic>.from(map['pr_details'])]
+              : <Map<String, dynamic>>[],
     );
   }
 

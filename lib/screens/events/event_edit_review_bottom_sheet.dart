@@ -7,13 +7,13 @@ import 'package:house_of_talent/models/event_category_model.dart';
 import 'package:house_of_talent/providers/pre_selected_talent_provider.dart';
 import 'package:house_of_talent/screens/events/event_flow_helpers.dart';
 import 'package:house_of_talent/screens/events/events_providers.dart';
-import 'package:house_of_talent/screens/home/home_providers.dart';
+import 'package:house_of_talent/services/category_service.dart';
 import 'package:house_of_talent/services/talent_service.dart';
-import 'package:house_of_talent/utils/category_utils.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+
 class _RightOnlyRangeThumbShape extends RangeSliderThumbShape {
   const _RightOnlyRangeThumbShape({this.enabledThumbRadius = 12});
 
@@ -52,7 +52,6 @@ typedef EventEditSheetSaved = void Function({
   required String eventCategoryName,
   required String eventDate,
   required Map<String, dynamic> eventDetails,
-  required List<Map<String, dynamic>> talents,
 });
 
 class EventEditReviewBottomSheet extends ConsumerStatefulWidget {
@@ -116,6 +115,63 @@ class _EventEditReviewBottomSheetState
 
   bool _isSaving = false;
   bool _isLoadingCategories = false;
+  final Map<String, String> _errors = {};
+  bool _hasSubmitted = false;
+
+  void _updateFieldError(String fieldKey) {
+    if (!_hasSubmitted) return;
+    setState(() {
+      final error = _getFieldError(fieldKey);
+      if (error == null) {
+        _errors.remove(fieldKey);
+      } else {
+        _errors[fieldKey] = error;
+      }
+    });
+  }
+
+  String? _getFieldError(String fieldKey) {
+    switch (fieldKey) {
+      case 'name':
+        if (_eventNameController.text.trim().isEmpty) return 'Please enter event name';
+        return null;
+      case 'about':
+        if (_aboutController.text.trim().isEmpty) return 'Please enter details about the event';
+        return null;
+      case 'address':
+        if (_addressController.text.trim().isEmpty) return 'Please enter event address';
+        return null;
+      case 'city':
+        if (_cityController.text.trim().isEmpty) return 'Please enter city';
+        return null;
+      case 'state':
+        if (_stateController.text.trim().isEmpty) return 'Please enter state';
+        return null;
+      case 'zip':
+        final zip = _zipController.text.trim();
+        if (zip.isEmpty) return 'Please enter pincode';
+        if (zip.length != 6) return 'Pincode must be exactly 6 digits';
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  bool _validateFields() {
+    final fields = ['name', 'about', 'address', 'city', 'state', 'zip'];
+    final Map<String, String> newErrors = {};
+    for (final f in fields) {
+      final err = _getFieldError(f);
+      if (err != null) {
+        newErrors[f] = err;
+      }
+    }
+    setState(() {
+      _errors.clear();
+      _errors.addAll(newErrors);
+    });
+    return newErrors.isEmpty;
+  }
 
   late String _eventName;
   late int _eventCategoryId;
@@ -154,7 +210,8 @@ class _EventEditReviewBottomSheetState
     _eventCategoryName = widget.eventCategoryName;
     _selectedEventType = widget.eventCategoryName;
     _eventDate = DateTime.tryParse(widget.eventDate) ?? DateTime.now();
-    _eventTime = widget.eventDetails['event_time']?.toString() ?? _timeSlots.first;
+    _eventTime =
+        widget.eventDetails['event_time']?.toString() ?? _timeSlots.first;
 
     final location =
         Map<String, dynamic>.from(widget.eventDetails['event_location'] ?? {});
@@ -174,6 +231,12 @@ class _EventEditReviewBottomSheetState
       text: widget.eventDetails['about_event']?.toString() ?? '',
     );
     _eventNameController = TextEditingController(text: _eventName);
+    _eventNameController.addListener(() => _updateFieldError('name'));
+    _aboutController.addListener(() => _updateFieldError('about'));
+    _addressController.addListener(() => _updateFieldError('address'));
+    _cityController.addListener(() => _updateFieldError('city'));
+    _stateController.addListener(() => _updateFieldError('state'));
+    _zipController.addListener(() => _updateFieldError('zip'));
 
     final rawCategories = widget.eventDetails['talent_category'];
     if (rawCategories is List) {
@@ -204,17 +267,7 @@ class _EventEditReviewBottomSheetState
     if (!mounted) return;
     setState(() => _isLoadingCategories = true);
     try {
-      final talentsState = ref.read(homeTalentsProvider);
-      if (talentsState.categories.isEmpty) {
-        await ref.read(homeTalentsProvider.notifier).fetchTalentsAndCategories();
-      }
-
-      var names = CategoryUtils.namesFromHomeTalentCategories(
-        ref.read(homeTalentsProvider).categories,
-      );
-      if (names.isEmpty) {
-        names = await CategoryUtils.fetchNamesFromFilterProducts();
-      }
+      final names = await CategoryService.fetchCategoryNames();
 
       final preSelectedTalentId = ref.read(preSelectedTalentIdProvider);
       final preSelectedCategory = _normalizeCategoryValue(
@@ -335,9 +388,8 @@ class _EventEditReviewBottomSheetState
     final DateTime oneWeekFromNow = DateTime.now().add(const Duration(days: 7));
     final DateTime? picked = await showDatePicker(
       context: context,
-      initialDate: _eventDate.isBefore(oneWeekFromNow)
-          ? oneWeekFromNow
-          : _eventDate,
+      initialDate:
+          _eventDate.isBefore(oneWeekFromNow) ? oneWeekFromNow : _eventDate,
       firstDate: oneWeekFromNow,
       lastDate: DateTime(2100),
       builder: (context, child) {
@@ -361,103 +413,34 @@ class _EventEditReviewBottomSheetState
 
   Future<void> _onSave() async {
     FocusScope.of(context).unfocus();
-
-    if (_selectedEventType == null ||
-        _eventNameController.text.trim().isEmpty ||
-        _selectedTalentCategories.isEmpty ||
-        _addressController.text.trim().isEmpty ||
-        _cityController.text.trim().isEmpty ||
-        _stateController.text.trim().isEmpty ||
-        _zipController.text.trim().isEmpty ||
-        _aboutController.text.trim().isEmpty) {
-      AppMessenger.showSnackBar(context, 
-        const SnackBar(
-          content: Text('Please fill all required fields'),
-          backgroundColor: Colors.red,
-        ),
-      );
+    _hasSubmitted = true;
+    if (!_validateFields()) {
       return;
     }
-
-    if (_zipController.text.trim().length != 6) {
-      AppMessenger.showSnackBar(context, 
-        const SnackBar(
-          content: Text('Pincode must be exactly 6 digits'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
-    final categoriesState = ref.read(eventCategoriesStateProvider);
-    final categoryIndexMap = <String, int>{
-      for (final c in categoriesState.categories) c.name: c.id,
-    };
-    final eventId = categoryIndexMap[_selectedEventType] ?? _eventCategoryId;
 
     setState(() => _isSaving = true);
+    final eventDetails = Map<String, dynamic>.from(widget.eventDetails);
+    eventDetails['event_time'] = _eventTime;
+    eventDetails['event_location'] = {
+      'address': _addressController.text.trim(),
+      'city': _cityController.text.trim(),
+      'state': _stateController.text.trim(),
+      'zip': _zipController.text.trim(),
+    };
+    eventDetails['about_event'] = _aboutController.text.trim();
+    final formattedDate =
+        '${_eventDate.year}-${_eventDate.month.toString().padLeft(2, '0')}-${_eventDate.day.toString().padLeft(2, '0')}';
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const Center(
-        child: GradientCircularProgressIndicator(),
-      ),
+    widget.onSaved(
+      eventName: _eventNameController.text.trim(),
+      eventCategoryId: _eventCategoryId,
+      eventCategoryName: _eventCategoryName,
+      eventDate: formattedDate,
+      eventDetails: eventDetails,
     );
-
-    try {
-      final maximumPrice = _priceRange.end.toInt();
-      final result = await EventFlowHelpers.filterTalents(
-        ref: ref,
-        eventName: _eventNameController.text.trim(),
-        eventCategoryId: eventId,
-        eventCategoryName: _selectedEventType!,
-        eventDate: _eventDate,
-        eventTime: _eventTime,
-        address: _addressController.text.trim(),
-        city: _cityController.text.trim(),
-        state: _stateController.text.trim(),
-        zip: _zipController.text.trim(),
-        aboutEvent: _aboutController.text.trim(),
-        selectedCategories: _selectedTalentCategories.toList(),
-        maximumPrice: maximumPrice,
-        lockedBookNowCategory: _lockedBookNowCategory,
-      );
-
-      if (Navigator.canPop(context)) Navigator.pop(context);
-      setState(() => _isSaving = false);
-      if (!mounted) return;
-
-      if (!result.success) {
-        AppMessenger.showSnackBar(context, 
-          SnackBar(
-            content: Text(result.message ?? 'Failed to filter talents'),
-            backgroundColor: Colors.red,
-          ),
-        );
-        return;
-      }
-
-      widget.onSaved(
-        eventName: result.eventName,
-        eventCategoryId: result.eventCategoryId,
-        eventCategoryName: result.eventCategoryName,
-        eventDate: result.eventDate,
-        eventDetails: result.eventDetails,
-        talents: result.talents,
-      );
-      Navigator.pop(context);
-    } catch (_) {
-      if (Navigator.canPop(context)) Navigator.pop(context);
-      setState(() => _isSaving = false);
-      if (!mounted) return;
-      AppMessenger.showSnackBar(context, 
-        const SnackBar(
-          content: Text('Failed to filter talents'),
-          backgroundColor: Colors.red,
-        ),
-      );
-    }
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+    Navigator.pop(context);
   }
 
   @override
@@ -465,17 +448,9 @@ class _EventEditReviewBottomSheetState
     final size = MediaQuery.of(context).size;
     final screenWidth = size.width;
     final screenHeight = size.height;
-    final categoriesState = ref.watch(eventCategoriesStateProvider);
-    final List<EventCategory> categories = categoriesState.categories;
-    final eventTypes = categories.map((c) => c.name).toList();
-    final sliderMin = _dragFloorPrice;
-    final sliderValues = RangeValues(
-      0,
-      _priceRange.end < sliderMin ? sliderMin : _priceRange.end,
-    );
-
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
         height: screenHeight * 0.92,
         child: Column(
@@ -514,9 +489,6 @@ class _EventEditReviewBottomSheetState
               child: _buildEditForm(
                 screenWidth,
                 screenHeight,
-                eventTypes,
-                sliderValues,
-                sliderMin,
               ),
             ),
             Padding(
@@ -555,50 +527,42 @@ class _EventEditReviewBottomSheetState
   Widget _buildEditForm(
     double screenWidth,
     double screenHeight,
-    List<String> eventTypes,
-    RangeValues sliderValues,
-    double sliderMin,
   ) {
     return SingleChildScrollView(
       padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _label('Select event type', screenWidth),
-          SizedBox(height: screenHeight * 0.01),
-          _dropdownContainer(
-            screenWidth,
-            DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: eventTypes.contains(_selectedEventType)
-                    ? _selectedEventType
-                    : (eventTypes.isNotEmpty ? eventTypes.first : null),
-                isExpanded: true,
-                dropdownColor: const Color(0xFF3A3A3A),
-                icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white),
-                style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
-                items: eventTypes
-                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                    .toList(),
-                onChanged: (v) => setState(() => _selectedEventType = v),
-              ),
-            ),
-          ),
-          SizedBox(height: screenHeight * 0.02),
           _label('Event name', screenWidth),
           SizedBox(height: screenHeight * 0.01),
           _dropdownContainer(
             screenWidth,
             TextField(
               controller: _eventNameController,
-              style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
+              style:
+                  TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
               decoration: const InputDecoration(
                 hintText: 'Type your event name...',
                 hintStyle: TextStyle(color: Colors.grey),
                 border: InputBorder.none,
               ),
             ),
+            hasError: _errors['name'] != null,
           ),
+          if (_errors['name'] != null) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                _errors['name']!,
+                style: const TextStyle(
+                  color: Colors.redAccent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
           SizedBox(height: screenHeight * 0.02),
           _label('Select event date', screenWidth),
           SizedBox(height: screenHeight * 0.01),
@@ -611,9 +575,11 @@ class _EventEditReviewBottomSheetState
                 children: [
                   Text(
                     '${_eventDate.day.toString().padLeft(2, '0')}/${_eventDate.month.toString().padLeft(2, '0')}/${_eventDate.year}',
-                    style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
+                    style: TextStyle(
+                        color: Colors.white, fontSize: screenWidth * 0.04),
                   ),
-                  Icon(Icons.calendar_today, color: Colors.white, size: screenWidth * 0.06),
+                  Icon(Icons.calendar_today,
+                      color: Colors.white, size: screenWidth * 0.06),
                 ],
               ),
             ),
@@ -634,10 +600,14 @@ class _EventEditReviewBottomSheetState
                     vertical: screenHeight * 0.012,
                   ),
                   decoration: BoxDecoration(
-                    color: isSelected ? AppColors.rainbowAccent : const Color(0xFF3A3A3A),
+                    color: isSelected
+                        ? AppColors.rainbowAccent
+                        : const Color(0xFF3A3A3A),
                     borderRadius: BorderRadius.circular(25),
                   ),
-                  child: Text(slot, style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.038)),
+                  child: Text(slot,
+                      style: TextStyle(
+                          color: Colors.white, fontSize: screenWidth * 0.038)),
                 ),
               );
             }).toList(),
@@ -650,14 +620,30 @@ class _EventEditReviewBottomSheetState
             TextField(
               controller: _aboutController,
               maxLines: 3,
-              style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
+              style:
+                  TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
               decoration: const InputDecoration(
                 hintText: 'Type here about your event',
                 hintStyle: TextStyle(color: Colors.grey),
                 border: InputBorder.none,
               ),
             ),
+            hasError: _errors['about'] != null,
           ),
+          if (_errors['about'] != null) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                _errors['about']!,
+                style: const TextStyle(
+                  color: Colors.redAccent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
           SizedBox(height: screenHeight * 0.02),
           _label('Event Address', screenWidth),
           SizedBox(height: screenHeight * 0.01),
@@ -666,14 +652,30 @@ class _EventEditReviewBottomSheetState
             TextField(
               controller: _addressController,
               maxLines: 2,
-              style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
+              style:
+                  TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
               decoration: const InputDecoration(
                 hintText: 'Enter the event address',
                 hintStyle: TextStyle(color: Colors.grey),
                 border: InputBorder.none,
               ),
             ),
+            hasError: _errors['address'] != null,
           ),
+          if (_errors['address'] != null) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                _errors['address']!,
+                style: const TextStyle(
+                  color: Colors.redAccent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
           SizedBox(height: screenHeight * 0.015),
           _label('City', screenWidth),
           SizedBox(height: screenHeight * 0.008),
@@ -681,10 +683,30 @@ class _EventEditReviewBottomSheetState
             screenWidth,
             TextField(
               controller: _cityController,
-              style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
-              decoration: const InputDecoration(border: InputBorder.none),
+              style:
+                  TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
+              decoration: const InputDecoration(
+                hintText: 'Enter city',
+                hintStyle: TextStyle(color: Colors.grey),
+                border: InputBorder.none,
+              ),
             ),
+            hasError: _errors['city'] != null,
           ),
+          if (_errors['city'] != null) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                _errors['city']!,
+                style: const TextStyle(
+                  color: Colors.redAccent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
           SizedBox(height: screenHeight * 0.015),
           _label('State', screenWidth),
           SizedBox(height: screenHeight * 0.008),
@@ -692,10 +714,30 @@ class _EventEditReviewBottomSheetState
             screenWidth,
             TextField(
               controller: _stateController,
-              style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
-              decoration: const InputDecoration(border: InputBorder.none),
+              style:
+                  TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
+              decoration: const InputDecoration(
+                hintText: 'Enter state',
+                hintStyle: TextStyle(color: Colors.grey),
+                border: InputBorder.none,
+              ),
             ),
+            hasError: _errors['state'] != null,
           ),
+          if (_errors['state'] != null) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                _errors['state']!,
+                style: const TextStyle(
+                  color: Colors.redAccent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
           SizedBox(height: screenHeight * 0.015),
           _label('ZIP / postcode', screenWidth),
           SizedBox(height: screenHeight * 0.008),
@@ -708,105 +750,29 @@ class _EventEditReviewBottomSheetState
                 keyboardType: TextInputType.number,
                 maxLength: 6,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
+                style: TextStyle(
+                    color: Colors.white, fontSize: screenWidth * 0.04),
                 decoration: const InputDecoration(
                   counterText: '',
+                  hintText: 'Postcode',
+                  hintStyle: TextStyle(color: Colors.grey),
                   border: InputBorder.none,
                 ),
               ),
+              hasError: _errors['zip'] != null,
             ),
           ),
-          SizedBox(height: screenHeight * 0.02),
-          _label('Select talent category', screenWidth),
-          SizedBox(height: screenHeight * 0.01),
-          _dropdownContainer(
-            screenWidth,
-            _isLoadingCategories
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(12),
-                      child: GradientCircularProgressIndicator(),
-                    ),
-                  )
-                : Wrap(
-                    spacing: screenWidth * 0.02,
-                    runSpacing: screenHeight * 0.01,
-                    children: _talentCategories.map((category) {
-                      final isLocked = _lockedBookNowCategory == category;
-                      final isSelected = _selectedTalentCategories.contains(category);
-                      return GestureDetector(
-                        onTap: () {
-                          if (isLocked) return;
-                          setState(() {
-                            if (isSelected) {
-                              _selectedTalentCategories.remove(category);
-                            } else {
-                              _selectedTalentCategories.add(category);
-                            }
-                          });
-                        },
-                        child: Container(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: screenWidth * 0.03,
-                            vertical: screenHeight * 0.01,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isSelected ? AppColors.rainbowAccent : const Color(0xFF3A3A3A),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: isSelected ? AppColors.rainbowAccent : Colors.grey[700]!,
-                            ),
-                          ),
-                          child: Text(
-                            category,
-                            style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.034),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-          ),
-          if (_showPriceRangeSection) ...[
-            SizedBox(height: screenHeight * 0.02),
-            _label('Price range', screenWidth),
-            SizedBox(height: screenHeight * 0.01),
-            _dropdownContainer(
-              screenWidth,
-              Column(
-                children: [
-                  SliderTheme(
-                    data: SliderThemeData(
-                      trackHeight: 4,
-                      activeTrackColor: AppColors.rainbowAccent,
-                      inactiveTrackColor: Colors.grey[700],
-                      thumbColor: AppColors.rainbowAccent,
-                      rangeThumbShape: const _RightOnlyRangeThumbShape(enabledThumbRadius: 12),
-                    ),
-                    child: RangeSlider(
-                      values: sliderValues,
-                      min: 0,
-                      max: _maxPrice,
-                      divisions: 100,
-                      onChanged: (values) {
-                        setState(() {
-                          _priceRange = RangeValues(
-                            0,
-                            values.end < sliderMin ? sliderMin : values.end,
-                          );
-                        });
-                      },
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: GradientColorize(
-                      child: Text(
-                      'Up to ₹${sliderValues.end.toInt()}',
-                      style: TextStyle(color: Colors.white, fontSize: screenWidth * 0.04),
-                    ),
-                    ),
-                  ),
-                ],
+          if (_errors['zip'] != null) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Text(
+                _errors['zip']!,
+                style: const TextStyle(
+                  color: Colors.redAccent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ],
@@ -827,13 +793,18 @@ class _EventEditReviewBottomSheetState
     );
   }
 
-  Widget _dropdownContainer(double screenWidth, Widget child) {
+  Widget _dropdownContainer(double screenWidth, Widget child, {bool hasError = false}) {
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.symmetric(horizontal: screenWidth * 0.04, vertical: 12),
+      padding:
+          EdgeInsets.symmetric(horizontal: screenWidth * 0.04, vertical: 12),
       decoration: BoxDecoration(
         color: const Color(0xFF3A3A3A),
         borderRadius: BorderRadius.circular(15),
+        border: Border.all(
+          color: hasError ? Colors.redAccent : Colors.transparent,
+          width: 1,
+        ),
       ),
       child: child,
     );

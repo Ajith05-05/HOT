@@ -1,0 +1,329 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 1100" width="100%" height="100%" style="background:#0B0B10;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0E0E15"/>
+      <stop offset="50%" stop-color="#14141E"/>
+      <stop offset="100%" stop-color="#0A0A0F"/>
+    </linearGradient>
+    <linearGradient id="cardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1B1B26"/>
+      <stop offset="100%" stop-color="#12121A"/>
+    </linearGradient>
+    <linearGradient id="orangeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FE931E"/>
+      <stop offset="100%" stop-color="#FF5E00"/>
+    </linearGradient>
+    <linearGradient id="blueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="greenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="purpleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+    <marker id="arrowOrange" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FE931E" />
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3B82F6" />
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10B981" />
+    </marker>
+    <marker id="arrowRed" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#EF4444" />
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1400" height="1100" fill="url(#bgGrad)"/>
+
+  <!-- Title Header -->
+  <g transform="translate(40, 30)">
+    <rect width="1320" height="80" rx="16" fill="url(#cardGrad)" stroke="#262638" stroke-width="1.2" filter="url(#shadow)"/>
+    <text x="30" y="36" fill="#FE931E" font-size="22" font-weight="800" letter-spacing="0.5">HOUSE OF TALENT — USER FLOW DIAGRAM</text>
+    <text x="30" y="60" fill="#9CA3AF" font-size="13">Complete End-to-End User Experience: Event Creation ➔ Push Notifications ➔ Talent/PR Acceptance ➔ Group Chat Activation</text>
+
+    <!-- Role Legend Pills -->
+    <g transform="translate(850, 25)">
+      <rect x="0" y="0" width="105" height="30" rx="15" fill="#FE931E" fill-opacity="0.15" stroke="#FE931E" stroke-width="1"/>
+      <text x="14" y="19" fill="#FE931E" font-size="11" font-weight="700">Customer Flow</text>
+
+      <rect x="115" y="0" width="115" height="30" rx="15" fill="#3B82F6" fill-opacity="0.15" stroke="#3B82F6" stroke-width="1"/>
+      <text x="127" y="19" fill="#60A5FA" font-size="11" font-weight="700">Talent / PR Flow</text>
+
+      <rect x="240" y="0" width="105" height="30" rx="15" fill="#10B981" fill-opacity="0.15" stroke="#10B981" stroke-width="1"/>
+      <text x="252" y="19" fill="#34D399" font-size="11" font-weight="700">Chat Activated</text>
+
+      <rect x="355" y="0" width="100" height="30" rx="15" fill="#EC4899" fill-opacity="0.15" stroke="#EC4899" stroke-width="1"/>
+      <text x="367" y="19" fill="#F472B6" font-size="11" font-weight="700">Notification</text>
+    </g>
+  </g>
+
+  <!-- STAGE 1: EVENT CREATION (SCREENS) -->
+  <g transform="translate(40, 130)">
+    <rect width="1320" height="230" rx="18" fill="url(#cardGrad)" stroke="#262638" stroke-width="1.2" filter="url(#shadow)"/>
+    <text x="30" y="32" fill="#FE931E" font-size="15" font-weight="800" letter-spacing="0.8">STAGE 1: CUSTOMER EVENT CREATION JOURNEY (IN-APP SCREENS)</text>
+
+    <!-- Step 1 -->
+    <g transform="translate(30, 50)">
+      <rect width="180" height="150" rx="12" fill="#14141F" stroke="#FE931E" stroke-width="1.5"/>
+      <rect width="65" height="20" rx="6" fill="#FE931E" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#FE931E" font-size="9" font-weight="800">STEP 1</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Start Creation</text>
+      <text x="14" y="66" fill="#FE931E" font-size="10" font-weight="600">Home / Profile</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Customer Home hero</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• 'Book Now' on Talent</text>
+      <text x="14" y="120" fill="#9CA3AF" font-size="10">• '+ Create Event' button</text>
+    </g>
+
+    <!-- Arrow 1 -> 2 -->
+    <path d="M 220 125 L 245 125" fill="none" stroke="#FE931E" stroke-width="2.5" marker-end="url(#arrowOrange)"/>
+
+    <!-- Step 2 -->
+    <g transform="translate(250, 50)">
+      <rect width="185" height="150" rx="12" fill="#14141F" stroke="#3B82F6" stroke-width="1.5"/>
+      <rect width="65" height="20" rx="6" fill="#3B82F6" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#60A5FA" font-size="9" font-weight="800">STEP 2</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Plan Check</text>
+      <text x="14" y="66" fill="#60A5FA" font-size="10" font-weight="600">ChoosePlanScreen</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Check active plan</text>
+      <text x="14" y="104" fill="#EF4444" font-size="10">• If expired ➔ Subscribe</text>
+      <text x="14" y="120" fill="#10B981" font-size="10">• Talent user ➔ Auto pass</text>
+    </g>
+
+    <!-- Arrow 2 -> 3 -->
+    <path d="M 445 125 L 470 125" fill="none" stroke="#FE931E" stroke-width="2.5" marker-end="url(#arrowOrange)"/>
+
+    <!-- Step 3 -->
+    <g transform="translate(475, 50)">
+      <rect width="195" height="150" rx="12" fill="#14141F" stroke="#8B5CF6" stroke-width="1.5"/>
+      <rect width="65" height="20" rx="6" fill="#8B5CF6" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#A78BFA" font-size="9" font-weight="800">STEP 3</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Event Details</text>
+      <text x="14" y="66" fill="#A78BFA" font-size="10" font-weight="600">CreateEventStep1</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Select Category</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Enter Event Name</text>
+      <text x="14" y="120" fill="#9CA3AF" font-size="10">• Pick Date &amp; Time Slot</text>
+      <text x="14" y="136" fill="#9CA3AF" font-size="10">• Fill About Event</text>
+    </g>
+
+    <!-- Arrow 3 -> 4 -->
+    <path d="M 680 125 L 705 125" fill="none" stroke="#FE931E" stroke-width="2.5" marker-end="url(#arrowOrange)"/>
+
+    <!-- Step 4 -->
+    <g transform="translate(710, 50)">
+      <rect width="195" height="150" rx="12" fill="#14141F" stroke="#EC4899" stroke-width="1.5"/>
+      <rect width="65" height="20" rx="6" fill="#EC4899" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#F472B6" font-size="9" font-weight="800">STEP 4</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Venue &amp; Location</text>
+      <text x="14" y="66" fill="#F472B6" font-size="10" font-weight="600">CreateEventStep2</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Search Places API</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Pinpoint on Google Map</text>
+      <text x="14" y="120" fill="#9CA3AF" font-size="10">• Auto-fill City, State, Zip</text>
+      <text x="14" y="136" fill="#9CA3AF" font-size="10">• Auto-filters city talents</text>
+    </g>
+
+    <!-- Arrow 4 -> 5 -->
+    <path d="M 915 125 L 940 125" fill="none" stroke="#FE931E" stroke-width="2.5" marker-end="url(#arrowOrange)"/>
+
+    <!-- Step 5 -->
+    <g transform="translate(945, 50)">
+      <rect width="170" height="150" rx="12" fill="#14141F" stroke="#F59E0B" stroke-width="1.5"/>
+      <rect width="65" height="20" rx="6" fill="#F59E0B" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#FBBF24" font-size="9" font-weight="800">STEP 5</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Talent Selection</text>
+      <text x="14" y="66" fill="#FBBF24" font-size="10" font-weight="600">TalentSelectionScreen</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• View verified talents</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Select 1 or more</text>
+      <text x="14" y="120" fill="#9CA3AF" font-size="10">• Preselected is locked</text>
+    </g>
+
+    <!-- Arrow 5 -> 6 -->
+    <path d="M 1125 125 L 1150 125" fill="none" stroke="#FE931E" stroke-width="2.5" marker-end="url(#arrowOrange)"/>
+
+    <!-- Step 6 -->
+    <g transform="translate(1155, 50)">
+      <rect width="145" height="150" rx="12" fill="#14141F" stroke="#10B981" stroke-width="1.5"/>
+      <rect width="65" height="20" rx="6" fill="#10B981" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#34D399" font-size="9" font-weight="800">STEP 6</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Submit Event</text>
+      <text x="14" y="66" fill="#34D399" font-size="10" font-weight="600">ReviewEventScreen</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Review summary</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• View fee breakdown</text>
+      <text x="14" y="120" fill="#10B981" font-size="10">➔ Tap 'Submit'</text>
+    </g>
+  </g>
+
+  <!-- STAGE 2: REAL-TIME NOTIFICATIONS TRIGGERED -->
+  <!-- Downward Arrow from Step 6 to Stage 2 -->
+  <path d="M 1225 370 L 1225 400" fill="none" stroke="#FE931E" stroke-width="2.5" marker-end="url(#arrowOrange)"/>
+
+  <g transform="translate(40, 410)">
+    <rect width="1320" height="145" rx="18" fill="url(#cardGrad)" stroke="#EC4899" stroke-width="1.2" stroke-opacity="0.5" filter="url(#shadow)"/>
+    <text x="30" y="30" fill="#EC4899" font-size="15" font-weight="800" letter-spacing="0.8">STAGE 2: INSTANT PUSH NOTIFICATIONS DELIVERED TO USER DEVICES</text>
+
+    <!-- Device Box 1: Customer Phone -->
+    <g transform="translate(30, 45)">
+      <rect width="390" height="85" rx="12" fill="#14141F" stroke="#FE931E" stroke-width="1.2"/>
+      <text x="18" y="26" fill="#FE931E" font-size="12" font-weight="700">&#128241; Customer Device: Confirmation Screen</text>
+      <text x="18" y="46" fill="#FFFFFF" font-size="11">• Event successfully created &amp; placed in 'My Events'</text>
+      <text x="18" y="65" fill="#FBBF24" font-size="11">• Status: 'Requested' (Awaiting Talent / PR response)</text>
+    </g>
+
+    <!-- Device Box 2: Talent Phone -->
+    <g transform="translate(450, 45)">
+      <rect width="400" height="85" rx="12" fill="#14141F" stroke="#3B82F6" stroke-width="1.2"/>
+      <text x="18" y="26" fill="#60A5FA" font-size="12" font-weight="700">&#128241; Talent Device: Push Notification</text>
+      <text x="18" y="46" fill="#FFFFFF" font-size="11">• Banner: "New Event Booking Request: [Event Name]"</text>
+      <text x="18" y="65" fill="#9CA3AF" font-size="11">• Shows Date, Venue, Fee. Tap opens Talent Work Screen</text>
+    </g>
+
+    <!-- Device Box 3: PR Manager Phone -->
+    <g transform="translate(880, 45)">
+      <rect width="410" height="85" rx="12" fill="#14141F" stroke="#8B5CF6" stroke-width="1.2"/>
+      <text x="18" y="26" fill="#A78BFA" font-size="12" font-weight="700">&#128241; PR Manager Device (If Assigned to Talent)</text>
+      <text x="18" y="46" fill="#FFFFFF" font-size="11">• Banner: "New Booking Request for your Talent [Name]"</text>
+      <text x="18" y="65" fill="#9CA3AF" font-size="11">• Tap notification opens PR Work Screen to review request</text>
+    </g>
+  </g>
+
+  <!-- STAGE 3: TALENT & PR REVIEW & ACCEPTANCE -->
+  <!-- Downward Arrow from Stage 2 to Stage 3 -->
+  <path d="M 650 565 L 650 595" fill="none" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#arrowBlue)"/>
+
+  <g transform="translate(40, 605)">
+    <rect width="1320" height="215" rx="18" fill="url(#cardGrad)" stroke="#262638" stroke-width="1.2" filter="url(#shadow)"/>
+    <text x="30" y="32" fill="#3B82F6" font-size="15" font-weight="800" letter-spacing="0.8">STAGE 3: TALENT &amp; PR WORK DASHBOARD REVIEW &amp; DECISION PROCEDURE</text>
+
+    <!-- Step 7: Work Screen Review -->
+    <g transform="translate(30, 50)">
+      <rect width="280" height="145" rx="12" fill="#14141F" stroke="#3B82F6" stroke-width="1.5"/>
+      <rect width="65" height="20" rx="6" fill="#3B82F6" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#60A5FA" font-size="9" font-weight="800">STEP 7</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Review Request Details</text>
+      <text x="14" y="66" fill="#60A5FA" font-size="10" font-weight="600">Talent / PR Work Screen</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Opens 'Requested' Tab</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Inspects Venue, Date, Time Slot</text>
+      <text x="14" y="120" fill="#9CA3AF" font-size="10">• Evaluates Offered Fee &amp; Rider</text>
+    </g>
+
+    <!-- Arrow Step 7 -> Decision -->
+    <path d="M 320 122 L 355 122" fill="none" stroke="#3B82F6" stroke-width="2.5" marker-end="url(#arrowBlue)"/>
+
+    <!-- Decision Box -->
+    <g transform="translate(365, 65)">
+      <polygon points="65,0 130,55 65,110 0,55" fill="#1B1B2A" stroke="#FFFFFF" stroke-width="1.5"/>
+      <text x="38" y="52" fill="#FFFFFF" font-size="11" font-weight="800">DECISION</text>
+      <text x="32" y="67" fill="#9CA3AF" font-size="9">Accept / Decline</text>
+    </g>
+
+    <!-- Decline Path (Red) -->
+    <path d="M 430 148 L 430 170 L 525 170" fill="none" stroke="#EF4444" stroke-width="2.5" marker-end="url(#arrowRed)"/>
+    <text x="440" y="164" fill="#EF4444" font-size="10" font-weight="700">DECLINE</text>
+
+    <g transform="translate(535, 125)">
+      <rect width="280" height="70" rx="10" fill="#14141F" stroke="#EF4444" stroke-width="1.2"/>
+      <text x="14" y="24" fill="#EF4444" font-size="12" font-weight="700">Step 8A: Decline with Reason</text>
+      <text x="14" y="42" fill="#9CA3AF" font-size="10">• Selects: Date clash / fee mismatch</text>
+      <text x="14" y="58" fill="#9CA3AF" font-size="10">• Customer notified; Chat remains CLOSED</text>
+    </g>
+
+    <!-- Accept Path (Green) -->
+    <path d="M 495 120 L 535 120" fill="none" stroke="#10B981" stroke-width="2.5" marker-end="url(#arrowGreen)"/>
+    <text x="498" y="112" fill="#10B981" font-size="10" font-weight="700">ACCEPT</text>
+
+    <g transform="translate(545, 50)">
+      <rect width="320" height="70" rx="10" fill="#14141F" stroke="#10B981" stroke-width="1.5"/>
+      <text x="14" y="24" fill="#10B981" font-size="12" font-weight="700">Step 8B: Accept / Mark 'Interested'</text>
+      <text x="14" y="42" fill="#9CA3AF" font-size="10">• Taps 'Accept' ➔ Moves to 'Interested' Tab</text>
+      <text x="14" y="58" fill="#10B981" font-size="10" font-weight="700">&#10004; ACTIVATES ORDER GROUP CHAT</text>
+    </g>
+
+    <!-- Arrow to Customer Alert -->
+    <path d="M 875 85 L 915 85" fill="none" stroke="#10B981" stroke-width="2.5" marker-end="url(#arrowGreen)"/>
+
+    <g transform="translate(925, 50)">
+      <rect width="365" height="145" rx="12" fill="#14141F" stroke="#10B981" stroke-width="1.5"/>
+      <rect width="65" height="20" rx="6" fill="#10B981" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#34D399" font-size="9" font-weight="800">STEP 9</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Customer Real-Time Alert</text>
+      <text x="14" y="66" fill="#34D399" font-size="10" font-weight="600">Customer Phone Push Notification</text>
+      <text x="14" y="88" fill="#FFFFFF" font-size="10">• "Great news! [Talent Name] accepted your event!"</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Event status in 'My Events' updates to 'Interested'</text>
+      <text x="14" y="122" fill="#10B981" font-size="11" font-weight="700">➔ Dedicated 'Chat' button unlocked on Event Card</text>
+    </g>
+  </g>
+
+  <!-- STAGE 4: CHAT ACTIVATION & ORDER FINALIZATION -->
+  <!-- Downward Arrow from Stage 3 to Stage 4 -->
+  <path d="M 1100 830 L 1100 860" fill="none" stroke="#10B981" stroke-width="2.5" marker-end="url(#arrowGreen)"/>
+
+  <g transform="translate(40, 870)">
+    <rect width="1320" height="200" rx="18" fill="url(#cardGrad)" stroke="#10B981" stroke-width="1.5" filter="url(#shadow)"/>
+    <text x="30" y="32" fill="#10B981" font-size="15" font-weight="800" letter-spacing="0.8">STAGE 4: CHAT ACTIVATION, DIRECT CLIENT-TALENT-PR COLLABORATION &amp; CONFIRMATION</text>
+
+    <!-- Box 10: Chat Unlocked -->
+    <g transform="translate(30, 50)">
+      <rect width="280" height="130" rx="12" fill="#14141F" stroke="#10B981" stroke-width="1.2"/>
+      <rect width="70" height="20" rx="6" fill="#10B981" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#34D399" font-size="9" font-weight="800">STEP 10</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Enter Group Chat</text>
+      <text x="14" y="66" fill="#34D399" font-size="10" font-weight="600">Event / Order Card</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Tap 'Chat' button on Order</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Customer, Talent &amp; PR join channel</text>
+    </g>
+
+    <!-- Arrow 10 -> 11 -->
+    <path d="M 320 115 L 350 115" fill="none" stroke="#10B981" stroke-width="2.5" marker-end="url(#arrowGreen)"/>
+
+    <!-- Box 11: Real-Time Chat Screen -->
+    <g transform="translate(360, 50)">
+      <rect width="360" height="130" rx="12" fill="#14141F" stroke="#10B981" stroke-width="1.5"/>
+      <rect width="70" height="20" rx="6" fill="#10B981" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#34D399" font-size="9" font-weight="800">STEP 11</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Interactive Coordination</text>
+      <text x="14" y="66" fill="#34D399" font-size="10" font-weight="600">Group Chat Screen</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Exchange messages, audio clips, event photos</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Align on stage setup, lighting, sound rider &amp; timing</text>
+      <text x="14" y="120" fill="#9CA3AF" font-size="10">• PR and Customer agree on final booking fee</text>
+    </g>
+
+    <!-- Arrow 11 -> 12 -->
+    <path d="M 730 115 L 760 115" fill="none" stroke="#10B981" stroke-width="2.5" marker-end="url(#arrowGreen)"/>
+
+    <!-- Box 12: Final Confirmation -->
+    <g transform="translate(770, 50)">
+      <rect width="270" height="130" rx="12" fill="#14141F" stroke="#3B82F6" stroke-width="1.2"/>
+      <rect width="70" height="20" rx="6" fill="#3B82F6" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#60A5FA" font-size="9" font-weight="800">STEP 12</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Payment &amp; Lock</text>
+      <text x="14" y="66" fill="#60A5FA" font-size="10" font-weight="600">Payment / Invoicing</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• PR/Talent requests payment</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Customer completes booking fee</text>
+      <text x="14" y="120" fill="#60A5FA" font-size="10">➔ Status becomes 'Confirmed'</text>
+    </g>
+
+    <!-- Arrow 12 -> 13 -->
+    <path d="M 1050 115 L 1080 115" fill="none" stroke="#10B981" stroke-width="2.5" marker-end="url(#arrowGreen)"/>
+
+    <!-- Box 13: Event Execution -->
+    <g transform="translate(1090, 50)">
+      <rect width="200" height="130" rx="12" fill="#14141F" stroke="#FE931E" stroke-width="1.2"/>
+      <rect width="70" height="20" rx="6" fill="#FE931E" fill-opacity="0.2"/>
+      <text x="10" y="14" fill="#FE931E" font-size="9" font-weight="800">STEP 13</text>
+      <text x="14" y="44" fill="#FFFFFF" font-size="13" font-weight="700">Live Event Day</text>
+      <text x="14" y="66" fill="#FE931E" font-size="10" font-weight="600">Event Execution</text>
+      <text x="14" y="88" fill="#9CA3AF" font-size="10">• Talent arrives at venue</text>
+      <text x="14" y="104" fill="#9CA3AF" font-size="10">• Successful performance</text>
+      <text x="14" y="120" fill="#10B981" font-size="10">• Marked 'Completed'</text>
+    </g>
+  </g>
+</svg>

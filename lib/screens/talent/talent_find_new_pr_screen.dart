@@ -5,6 +5,7 @@ import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/order_model.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
+import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/services/order_services.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/widgets/profile_image_widget.dart';
@@ -25,18 +26,83 @@ class TalentFindNewPrScreen extends StatefulWidget {
 
 class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
   late Future<List<Map<String, dynamic>>> _futurePrUsers;
+
   /// True after a successful assign API call (order model from parent is stale).
   bool _prAssignedSuccessfully = false;
   bool _isAssigning = false;
+  int _assigningPrId = 0;
+  List<Map<String, dynamic>> _prDetails = [];
+
+  String _statusForPr(int prId) {
+    for (final entry in _prDetails) {
+      if (entry['id'].toString() == prId.toString()) {
+        return (entry['status'] ?? '').toString().toLowerCase().trim();
+      }
+    }
+    return '';
+  }
+
+  bool get _hasActivePr => _prDetails.any((entry) {
+        final status = entry['status'].toString().toLowerCase();
+        return status == 'requested' ||
+            status == 'pending' ||
+            status == 'accept' ||
+            status == 'accepted';
+      });
 
   bool get _canTapAssign =>
-      widget.orderModel.prId == 0 &&
-      !_prAssignedSuccessfully &&
-      !_isAssigning;
+      !_hasActivePr && !_prAssignedSuccessfully && !_isAssigning;
+
+  bool _isAlreadyAssignedToTalent(Map<String, dynamic> prUser) {
+    final talentId =
+        HiveStorageService.getProductId() ?? widget.orderModel.talentId;
+    if (talentId <= 0) return false;
+    final myTalents = prUser['my_talents'];
+    if (myTalents is List) {
+      return myTalents.any((item) {
+        if (item is int) return item == talentId;
+        if (item is Map) {
+          return item['talent_id']?.toString() == talentId.toString();
+        }
+        return item?.toString() == talentId.toString();
+      });
+    }
+    return false;
+  }
+
+  bool _isAlreadyAssignedPr(Map<String, dynamic> prUser) {
+    if (_isAlreadyAssignedToTalent(prUser)) return true;
+
+    final prId = int.tryParse(
+          (prUser['publicrelation_id'] ?? prUser['id']).toString(),
+        ) ??
+        0;
+    final rawId = int.tryParse(prUser['id']?.toString() ?? '') ?? 0;
+
+    if (widget.orderModel.prId > 0 &&
+        (prId == widget.orderModel.prId || rawId == widget.orderModel.prId)) {
+      return true;
+    }
+
+    final status = _statusForPr(prId).isNotEmpty
+        ? _statusForPr(prId)
+        : _statusForPr(rawId);
+    if (status == 'requested' ||
+        status == 'pending' ||
+        status == 'accept' ||
+        status == 'accepted') {
+      return true;
+    }
+
+    return false;
+  }
 
   @override
   void initState() {
     super.initState();
+    _prDetails = widget.orderModel.prDetails
+        .map((entry) => Map<String, dynamic>.from(entry))
+        .toList();
     _futurePrUsers = fetchPRUsers();
   }
 
@@ -73,11 +139,11 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
   }) async {
     final int orderId = widget.orderModel.orderId;
 
-    // Enforce one-PR-per-order: if this order already has a PR assigned,
-    // block assigning another one.
-    if (widget.orderModel.prId != 0 || _prAssignedSuccessfully) {
+    // A denied request can be replaced by another PR request.
+    if (_hasActivePr || _prAssignedSuccessfully) {
       if (!mounted) return;
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(
           content: Text('A PR is already assigned to this event.'),
         ),
@@ -85,11 +151,15 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
       return;
     }
 
+    _assigningPrId = prUserId;
     setState(() => _isAssigning = true);
     try {
       // Directly update the order to include the PR ID
-      final updateOrderResponse =
-          await OrderServices.updatePROrder(orderId, prUserId);
+      final updateOrderResponse = await OrderServices.updatePROrder(
+        orderId,
+        prUserId,
+        existingPrDetails: _prDetails,
+      );
 
       print("Order ID AND PR ID: $orderId, $prUserId");
       print("Order Update Response: ${updateOrderResponse.body}");
@@ -99,9 +169,17 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
         if (!mounted) return;
         setState(() {
           _prAssignedSuccessfully = true;
+          _assigningPrId = 0;
+          _prDetails = [
+            ..._prDetails.where(
+              (entry) => entry['id'].toString() != prUserId.toString(),
+            ),
+            {'id': prUserId, 'status': 'requested'},
+          ];
           _isAssigning = false;
         });
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           const SnackBar(content: Text("Request sent & order updated!")),
         );
         await EventNotificationService.sendPRAssignedNotificationToPR(
@@ -116,7 +194,8 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
       } else {
         if (!mounted) return;
         setState(() => _isAssigning = false);
-        AppMessenger.showSnackBar(context, 
+        AppMessenger.showSnackBar(
+          context,
           const SnackBar(
               content: Text("PR request sent, but order update failed.")),
         );
@@ -125,7 +204,8 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
       print("Error sending PR request: $e");
       if (!mounted) return;
       setState(() => _isAssigning = false);
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(content: Text("An error occurred.")),
       );
     }
@@ -241,12 +321,17 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
                       );
                     }
 
-                    final prUsers = snapshot.data!;
+                    final allPrUsers = snapshot.data!;
+                    final prUsers = allPrUsers
+                        .where((user) => !_isAlreadyAssignedPr(user))
+                        .toList();
 
                     if (prUsers.isEmpty) {
                       return Center(
                         child: Text(
-                          "No PRs found.",
+                          allPrUsers.isEmpty
+                              ? "No PRs found."
+                              : "No remaining PRs available.",
                           style: TextStyle(
                             color: Colors.grey[400],
                             fontSize: screenWidth * 0.04,
@@ -265,8 +350,11 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
                       itemBuilder: (context, index) {
                         final user = prUsers[index];
                         final name = user['name'] ?? 'PR User';
-                        final prUserId =
-                            user['publicrelation_id'] ?? user['id'];
+                        final prUserId = int.tryParse(
+                              (user['publicrelation_id'] ?? user['id'])
+                                  .toString(),
+                            ) ??
+                            0;
                         final profileImage =
                             (user['profile_image'] as String?)?.trim();
 
@@ -276,11 +364,23 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
                         final List<String> categories =
                             eventCategories.map((e) => e.toString()).toList();
 
-                        final assignLabel = _canTapAssign
-                            ? 'Send Request'
-                            : _isAssigning
-                                ? 'Sending...'
-                                : 'Assigned';
+                        final prStatus = _statusForPr(prUserId);
+                        final hasTerminalStatus = prStatus == 'denied' ||
+                            prStatus == 'accept' ||
+                            prStatus == 'accepted';
+                        final isRequested =
+                            prStatus == 'requested' || prStatus == 'pending';
+                        final showAssignButton =
+                            prStatus.isNotEmpty || !_hasActivePr;
+                        final assignEnabled = prStatus.isEmpty && _canTapAssign;
+                        final assignLabel = _isAssigning &&
+                                _assigningPrId == prUserId
+                            ? 'Sending...'
+                            : hasTerminalStatus
+                                ? (prStatus == 'denied' ? 'Denied' : 'Accepted')
+                                : isRequested
+                                    ? 'Requested'
+                                    : 'Send Request';
 
                         return _buildPRCard(
                           name: name,
@@ -288,7 +388,8 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
                           categories: categories.isNotEmpty
                               ? categories
                               : ['Shop Opening', 'Product Advertisement'],
-                          assignEnabled: _canTapAssign,
+                          assignEnabled: assignEnabled,
+                          showAssignButton: showAssignButton,
                           assignButtonLabel: assignLabel,
                           onSendRequest: () => sendRequestToPR(
                             prUserId,
@@ -315,6 +416,7 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
     required String? profileImage,
     required List<String> categories,
     required bool assignEnabled,
+    required bool showAssignButton,
     required String assignButtonLabel,
     required VoidCallback onSendRequest,
     required double screenWidth,
@@ -379,50 +481,49 @@ class _TalentFindNewPrScreenState extends State<TalentFindNewPrScreen> {
                 SizedBox(height: screenHeight * 0.005),
                 GradientColorize(
                   child: Text(
-                  stringForCategories,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: screenWidth * 0.035,
-                    fontWeight: FontWeight.w500,
+                    stringForCategories,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: screenWidth * 0.035,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    textScaler: const TextScaler.linear(1.0),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  textScaler: const TextScaler.linear(1.0),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
                 ),
                 SizedBox(height: screenHeight * 0.015),
-
-                // Send Request Button
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: assignEnabled
-                          ? AppColors.rainbowAccent
-                          : Colors.grey[700],
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: Colors.grey[800],
-                      disabledForegroundColor: Colors.grey[500],
-                      padding: EdgeInsets.symmetric(
-                        horizontal: screenWidth * 0.04,
-                        vertical: screenHeight * 0.012,
+                if (showAssignButton)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: assignEnabled
+                            ? AppColors.rainbowAccent
+                            : Colors.grey[700],
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: Colors.grey[800],
+                        disabledForegroundColor: Colors.grey[500],
+                        padding: EdgeInsets.symmetric(
+                          horizontal: screenWidth * 0.04,
+                          vertical: screenHeight * 0.012,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                        ),
                       ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
+                      onPressed: assignEnabled ? onSendRequest : null,
+                      icon: const Icon(Icons.send, size: 18),
+                      label: Text(
+                        assignButtonLabel,
+                        style: TextStyle(
+                          fontSize: screenWidth * 0.035,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        textScaler: const TextScaler.linear(1.0),
                       ),
-                    ),
-                    onPressed: assignEnabled ? onSendRequest : null,
-                    icon: const Icon(Icons.send, size: 18),
-                    label: Text(
-                      assignButtonLabel,
-                      style: TextStyle(
-                        fontSize: screenWidth * 0.035,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      textScaler: const TextScaler.linear(1.0),
                     ),
                   ),
-                ),
               ],
             ),
           ),

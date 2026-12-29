@@ -5,9 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/providers/selected_subscription_plan_provider.dart';
 import 'package:house_of_talent/providers/pre_selected_talent_provider.dart';
 import 'package:house_of_talent/screens/events/event_request_success_screen.dart';
+import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/services/chatnotification_service.dart';
 import 'package:house_of_talent/services/event_services.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/services/talent_service.dart';
 import 'package:house_of_talent/services/user_services.dart';
 
@@ -49,9 +51,13 @@ class EventFlowHelpers {
     required String city,
     required String state,
     required String zip,
+    double? latitude,
+    double? longitude,
     required String aboutEvent,
     required List<String> selectedCategories,
     required int maximumPrice,
+    List<String>? filterCategories,
+    bool includePriceFilter = false,
     String? lockedBookNowCategory,
   }) async {
     final userEventDate = formatEventDate(eventDate);
@@ -70,6 +76,8 @@ class EventFlowHelpers {
         'city': city,
         'state': state,
         'zip': zip,
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
       },
       'talent_category': selectedCategories,
       'about_event': aboutEvent,
@@ -104,12 +112,12 @@ class EventFlowHelpers {
       );
     }
 
-    final response = await EventServices.filterTalentsSimplified(
-      0,
-      maximumPrice,
-      selectedCategories,
-      eventCategoryName,
-    );
+    final initialLoad = filterCategories != null && filterCategories.isEmpty;
+    final response = initialLoad
+        ? await FilterService.getFilterProducts(isEvent: true)
+        : await FilterService.getFilterProductsWithParams({
+            'categories': filterCategories ?? selectedCategories,
+          });
     final parsed = jsonDecode(response.body);
 
     if (parsed['success'] != 1 || parsed['status_code'] != 200) {
@@ -203,6 +211,20 @@ class EventFlowHelpers {
     final selectedPlan = ref.read(selectedSubscriptionPlanProvider);
     final String subscriptionPlanString = selectedPlan?.id.toString() ?? '';
 
+    HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Submitting event request', {
+      'domain_name': PrimaryConfigData.domainName,
+      'user_id': userId,
+      'user_name': userName,
+      'phone_number': phoneNumber,
+      'event_name': eventName,
+      'event_category_name': eventCategoryName,
+      'event_category_id': eventCategoryId,
+      'event_date': eventDate,
+      'selected_talents_count': selectedTalents.length,
+      'subscription_plan': subscriptionPlanString,
+      'forms_data': formsData,
+    });
+
     final createEventResponse = await EventServices.submitEvent(
       eventName,
       eventCategoryName,
@@ -220,10 +242,24 @@ class EventFlowHelpers {
     );
 
     final parseCreateEventResponse = jsonDecode(createEventResponse.body);
+    HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event create response parsed', {
+      'domain_name': PrimaryConfigData.domainName,
+      'status_code': createEventResponse.statusCode,
+      'response': parseCreateEventResponse,
+    });
 
     if (parseCreateEventResponse['success'] != 1) {
+      HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event creation unsuccessful', {
+        'domain_name': PrimaryConfigData.domainName,
+        'response': parseCreateEventResponse,
+      });
       return false;
     }
+
+    HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event request created successfully', {
+      'domain_name': PrimaryConfigData.domainName,
+      'result': parseCreateEventResponse['result'],
+    });
 
     final int? createdEventId =
         _extractCreatedEventId(parseCreateEventResponse);
@@ -382,27 +418,47 @@ class EventFlowHelpers {
         talentId: talentId,
         eventId: createdEventId,
         eventName: eventName,
-        title: 'New event request',
-        body: '$eventName event is created',
+        title: 'New Event Request',
+        body: 'You have received a new event request for $eventName',
       );
     }
+
+    final isPrUser =
+        (HiveStorageService.getBusinessType() ?? '').toLowerCase().trim() ==
+            'pr';
+    final currentPrId = isPrUser
+        ? (HiveStorageService.getPRId() ?? HiveStorageService.getUserId())
+        : null;
+    final currentUserId = HiveStorageService.getUserId();
 
     final prTalentPairs =
         await _resolvePrTalentPairsForEventNotifications(talentIds);
     for (final pair in prTalentPairs) {
+      final bool isSamePr = isPrUser &&
+          ((currentPrId != null && pair.prId == currentPrId) ||
+              (currentUserId != null && pair.prId == currentUserId));
+      if (isSamePr) {
+        HttpLogger.logEvent(
+          'EventFlowHelpers._sendEventCreatedNotifications',
+          'Skipping PR notification: event creator PR ($currentPrId) is the same as talent PR (${pair.prId})',
+        );
+        continue;
+      }
+
       await EventNotificationService.sendEventCreatedNotificationToPR(
         prId: pair.prId,
         talentProductId: pair.talentProductId,
         eventId: createdEventId,
         eventName: eventName,
-        title: 'New event request',
-        body: '$eventName event is created',
+        title: 'New Event Request',
+        body: 'New event request received for $eventName',
       );
     }
   }
 
   static Future<List<({int prId, int talentProductId})>>
-      _resolvePrTalentPairsForEventNotifications(Set<int> selectedTalentIds) async {
+      _resolvePrTalentPairsForEventNotifications(
+          Set<int> selectedTalentIds) async {
     final pairs = <({int prId, int talentProductId})>[];
     if (selectedTalentIds.isEmpty) return pairs;
 

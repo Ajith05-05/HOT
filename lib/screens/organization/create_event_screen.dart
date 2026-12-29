@@ -5,7 +5,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:house_of_talent/config/primary_config_data.dart';
 import 'package:house_of_talent/main.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/models/concert_event_form_models.dart';
 import 'package:house_of_talent/models/event_day_schedule.dart';
@@ -18,6 +20,7 @@ import 'package:house_of_talent/screens/home/home_providers.dart';
 import 'package:house_of_talent/screens/shared/success_screen.dart';
 import 'package:house_of_talent/data/india_locations.dart';
 import 'package:house_of_talent/widgets/india_city_picker.dart';
+import 'package:house_of_talent/config/api_end_points.dart';
 import 'package:house_of_talent/screens/organization/widgets/concert_event_form_widgets.dart';
 import 'package:house_of_talent/screens/organization/widgets/seat_structure_editor.dart';
 import 'package:house_of_talent/screens/talent/talent_detail_screen.dart';
@@ -80,6 +83,265 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
 
   int currentStep = 0;
   final ImagePicker _imagePicker = ImagePicker();
+
+  final Map<String, String> _errors = {};
+
+  String? _getFieldError(String fieldKey) {
+    switch (fieldKey) {
+      case 'organisationName':
+        if (_organisationName.isEmpty) return 'Organisation profile not loaded';
+        return null;
+      case 'eventType':
+        if (_selectedEventType.isEmpty) return 'Select event type';
+        return null;
+      case 'eventTitle':
+        if (_eventTitleController.text.trim().isEmpty) return 'Enter event title';
+        return null;
+      case 'eventDescription':
+        if (_eventDescriptionController.text.trim().isEmpty) {
+          return 'Enter event description';
+        }
+        return null;
+      case 'bannerImages':
+        if (_bannerImages.isEmpty) {
+          return 'Upload at least one event banner image';
+        }
+        return null;
+      case 'venueName':
+        if (_venueNameController.text.trim().isEmpty) return 'Enter venue name';
+        return null;
+      case 'venueAddress':
+        if (_venueAddressController.text.trim().isEmpty) {
+          return 'Enter venue address';
+        }
+        return null;
+      case 'city':
+        if (_selectedCity.isEmpty) return 'Select city';
+        return null;
+      case 'eventDates':
+        if (_eventDates.isEmpty) return 'Add at least one event date';
+        return null;
+      case 'showStartTime':
+        if (!_isMultiDay) {
+          if (_showStartTime == null || _showStartTimeController.text.isEmpty) {
+            return 'Select show start time';
+          }
+        }
+        return null;
+      case 'gatesOpenTime':
+        if (!_isMultiDay) {
+          if (_gatesOpenTime == null || _gatesOpenTimeController.text.isEmpty) {
+            return 'Select gates open time';
+          }
+          if (_showStartTime != null &&
+              !_isAtLeast30MinBeforeShow(_gatesOpenTime!, _showStartTime!)) {
+            return 'Gates must open at least 30 minutes before show start';
+          }
+        }
+        return null;
+      case 'multiDayTimesChoice':
+        if (_isMultiDay && _applyTimesToAllDays == null) {
+          return 'Choose whether to apply the same times to all dates';
+        }
+        return null;
+      case 'multiDayStart':
+        if (_isMultiDay && _applyTimesToAllDays == true) {
+          if (_multiDayTemplateStart == null ||
+              _multiDayStartController.text.trim().isEmpty) {
+            return 'Select start time for all days';
+          }
+        }
+        return null;
+      case 'multiDayEnd':
+        if (_isMultiDay && _applyTimesToAllDays == true) {
+          if (_multiDayTemplateEnd == null ||
+              _multiDayEndController.text.trim().isEmpty) {
+            return 'Select end time for all days';
+          }
+          if (_multiDayTemplateStart != null) {
+            if (_timeToMinutes(_multiDayTemplateStart!) ==
+                _timeToMinutes(_multiDayTemplateEnd!)) {
+              return 'Start and end time cannot be the same';
+            }
+            if (!_isEndAfterStart(
+                _multiDayTemplateStart!, _multiDayTemplateEnd!)) {
+              return 'End time must be after start time on the same day';
+            }
+          }
+        }
+        return null;
+      case 'talents':
+        if (_selectedTalentIds.isEmpty) return 'Select at least one talent';
+        return null;
+      case 'ticketSelectionType':
+        if (_ticketSelectionType.isEmpty) {
+          return 'Select ticket selection type (Zone or Seat)';
+        }
+        return null;
+      case 'venueCapacity':
+        if (_ticketSelectionType == 'zone' && !_hasValidVenueCapacity()) {
+          return 'Enter valid venue capacity';
+        }
+        return null;
+      case 'seatRows':
+        final rows = int.tryParse(_gridRowsController.text.trim()) ?? 0;
+        if (rows < 1) return 'Enter rows (minimum 1)';
+        if (rows > 40) return 'Rows cannot exceed 40';
+        return null;
+      case 'seatCols':
+        final cols = int.tryParse(_gridColsController.text.trim()) ?? 0;
+        if (cols < 1) return 'Enter columns (minimum 1)';
+        if (cols > 40) return 'Columns cannot exceed 40';
+        return null;
+      case 'stageSide':
+        if (_seatStructure.stageSide.isEmpty) {
+          return 'Select stage / screen side';
+        }
+        return null;
+      case 'seatMap':
+        if (_seatStructure.totalSeats < 1) {
+          return 'Select at least one seat on the grid';
+        }
+        return null;
+      case 'cancellationCutoff':
+        final eventStartDay = _eventStartDay;
+        if (_cancellationCutoffDate != null &&
+            eventStartDay != null &&
+            _dateOnly(_cancellationCutoffDate!).isAfter(eventStartDay)) {
+          return 'Cancellation cutoff date must be on or before event start date';
+        }
+        return null;
+      case 'scheduledSalesDateTime':
+        if (_salesGoLive == 'scheduled' && _scheduledSalesDateTime == null) {
+          return 'Set scheduled sales go-live datetime';
+        }
+        return null;
+      default:
+        if (fieldKey.startsWith('talent_activity_')) {
+          final idStr = fieldKey.replaceFirst('talent_activity_', '');
+          final talentId = int.tryParse(idStr);
+          if (talentId != null && _selectedTalentIds.contains(talentId)) {
+            final desc = _activityControllerFor(talentId).text.trim();
+            if (desc.isEmpty) {
+              return 'Add activity description for ${_talentNameById(talentId)}';
+            }
+          }
+          return null;
+        }
+
+        if (fieldKey.startsWith('schedule_')) {
+          final dateKey = fieldKey.replaceFirst('schedule_', '');
+          final schedule = _daySchedules[dateKey];
+          if (schedule != null) {
+            if (schedule.startTime == null || schedule.endTime == null) {
+              return 'Set start and end time for ${_formatDate(schedule.date)}';
+            }
+            if (_timeToMinutes(schedule.startTime!) ==
+                _timeToMinutes(schedule.endTime!)) {
+              return 'Start and end time cannot be the same';
+            }
+            if (!_isEndAfterStart(schedule.startTime!, schedule.endTime!)) {
+              return 'End time must be after start time on the same day';
+            }
+          }
+          return null;
+        }
+
+        if (fieldKey.startsWith('tier_name_')) {
+          final idx = int.tryParse(fieldKey.replaceFirst('tier_name_', ''));
+          if (idx != null && idx >= 0 && idx < _ticketCategories.length) {
+            if (_ticketCategories[idx]
+                .categoryNameController
+                .text
+                .trim()
+                .isEmpty) {
+              return 'Enter category name';
+            }
+          }
+          return null;
+        }
+
+        if (fieldKey.startsWith('tier_price_')) {
+          final idx = int.tryParse(fieldKey.replaceFirst('tier_price_', ''));
+          if (idx != null && idx >= 0 && idx < _ticketCategories.length) {
+            final bp = double.tryParse(
+                    _ticketCategories[idx].basePriceController.text.trim()) ??
+                0;
+            if (_ticketCategories[idx]
+                    .basePriceController
+                    .text
+                    .trim()
+                    .isEmpty ||
+                bp <= 0) {
+              return 'Enter base price';
+            }
+          }
+          return null;
+        }
+
+        if (fieldKey.startsWith('tier_sale_start_')) {
+          final idx = int.tryParse(fieldKey.replaceFirst('tier_sale_start_', ''));
+          if (idx != null && idx >= 0 && idx < _ticketCategories.length) {
+            final t = _ticketCategories[idx];
+            if (t.saleStart == null) return 'Set sale start datetime';
+            if (t.saleStart!.isBefore(DateTime.now())) {
+              return 'Sale start cannot be in the past';
+            }
+            final eventStartDay = _eventStartDay;
+            if (eventStartDay != null &&
+                _dateOnly(t.saleStart!).isAfter(eventStartDay)) {
+              return 'Sale start cannot be after event start date';
+            }
+          }
+          return null;
+        }
+
+        if (fieldKey.startsWith('tier_sale_end_')) {
+          final idx = int.tryParse(fieldKey.replaceFirst('tier_sale_end_', ''));
+          if (idx != null && idx >= 0 && idx < _ticketCategories.length) {
+            final t = _ticketCategories[idx];
+            if (t.saleEnd == null) return 'Set sale end datetime';
+            final eventStartDay = _eventStartDay;
+            if (eventStartDay != null &&
+                _dateOnly(t.saleEnd!).isAfter(eventStartDay)) {
+              return 'Sale end cannot be after event start date';
+            }
+            if (t.saleStart != null && !t.saleEnd!.isAfter(t.saleStart!)) {
+              return 'Sale end must be after sale start';
+            }
+          }
+          return null;
+        }
+
+        return null;
+    }
+  }
+
+  void _updateFieldError(String fieldKey) {
+    if (!_errors.containsKey(fieldKey)) return;
+    final err = _getFieldError(fieldKey);
+    setState(() {
+      if (err == null) {
+        _errors.remove(fieldKey);
+      } else {
+        _errors[fieldKey] = err;
+      }
+    });
+  }
+
+  void _updateTimingErrors() {
+    _updateFieldError('showStartTime');
+    _updateFieldError('gatesOpenTime');
+    _updateFieldError('multiDayStart');
+    _updateFieldError('multiDayEnd');
+  }
+
+  void _updateTicketTierErrors() {
+    for (var i = 0; i < _ticketCategories.length; i++) {
+      _updateFieldError('tier_sale_start_$i');
+      _updateFieldError('tier_sale_end_$i');
+    }
+  }
 
   // Step 0
   String _selectedEventType = '';
@@ -247,16 +509,28 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
       case _SeatZonePhase.selectionType:
         return true;
       case _SeatZonePhase.seatDimensions:
-        setState(() => _seatZonePhase = _SeatZonePhase.selectionType);
+        setState(() {
+          _errors.clear();
+          _seatZonePhase = _SeatZonePhase.selectionType;
+        });
         return false;
       case _SeatZonePhase.seatStageSide:
-        setState(() => _seatZonePhase = _SeatZonePhase.seatDimensions);
+        setState(() {
+          _errors.clear();
+          _seatZonePhase = _SeatZonePhase.seatDimensions;
+        });
         return false;
       case _SeatZonePhase.seatMapEditor:
-        setState(() => _seatZonePhase = _SeatZonePhase.seatStageSide);
+        setState(() {
+          _errors.clear();
+          _seatZonePhase = _SeatZonePhase.seatStageSide;
+        });
         return false;
       case _SeatZonePhase.seatPreview:
-        setState(() => _seatZonePhase = _SeatZonePhase.seatMapEditor);
+        setState(() {
+          _errors.clear();
+          _seatZonePhase = _SeatZonePhase.seatMapEditor;
+        });
         return false;
     }
   }
@@ -267,6 +541,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
     }
     if (currentStep > 0) {
       setState(() {
+        _errors.clear();
         currentStep--;
         if (currentStep == 4) {
           if (_ticketSelectionType == 'seat') {
@@ -378,7 +653,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
 
   Future<void> _pickBannerImages() async {
     if (_bannerImages.length >= maxBannerImages) {
-      _showError('You can upload up to $maxBannerImages banner images');
+      setState(() => _errors['bannerImages'] =
+          'You can upload up to $maxBannerImages banner images');
       return;
     }
     final remaining = maxBannerImages - _bannerImages.length;
@@ -393,30 +669,37 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
 
       final ext = file.name.split('.').last.toLowerCase();
       if (!['jpg', 'jpeg', 'png', 'webp'].contains(ext)) {
-        _showError('Banner must be JPG, PNG, or WebP');
+        setState(() =>
+            _errors['bannerImages'] = 'Banner must be JPG, PNG, or WebP');
         continue;
       }
       final bytes = await File(file.path).length();
       if (bytes > maxBannerBytes) {
-        _showError('Each banner must be 5MB or smaller');
+        setState(() =>
+            _errors['bannerImages'] = 'Each banner must be 5MB or smaller');
         continue;
       }
       final validSize = await _validateBannerDimensions(file.path);
       if (!validSize) {
-        _showError(
-          'Each banner must be exactly ${bannerWidth}×$bannerHeight px',
-        );
+        setState(() => _errors['bannerImages'] =
+            'Each banner must be exactly ${bannerWidth}×$bannerHeight px');
         continue;
       }
       accepted.add(file);
     }
 
     if (accepted.isEmpty) return;
-    setState(() => _bannerImages.addAll(accepted));
+    setState(() {
+      _bannerImages.addAll(accepted);
+      _updateFieldError('bannerImages');
+    });
   }
 
   void _removeBannerImageAt(int index) {
-    setState(() => _bannerImages.removeAt(index));
+    setState(() {
+      _bannerImages.removeAt(index);
+      _updateFieldError('bannerImages');
+    });
   }
 
   Future<void> _pickImage({
@@ -471,7 +754,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
   Future<void> _openVenueOnMap() async {
     final address = _venueAddressController.text.trim();
     if (address.isEmpty) {
-      _showError('Enter venue address first');
+      setState(() => _errors['venueAddress'] = 'Enter venue address first');
       return;
     }
     final query = Uri.encodeComponent(
@@ -534,21 +817,27 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
   Future<void> _pickTicketSaleStart(TicketCategoryEntry tier) async {
     final eventStart = _eventStartDay;
     if (eventStart == null) {
-      _showError('Add event date in Venue & Schedule first');
+      setState(() => _errors['ticket_dates'] =
+          'Add event date in Venue & Schedule first');
       return;
     }
     final today = _todayDate();
     if (eventStart.isBefore(today)) {
-      _showError('Event start date must be today or later');
+      setState(() => _errors['ticket_dates'] =
+          'Event start date must be today or later');
       return;
     }
+    final idx = _ticketCategories.indexOf(tier);
     await _pickDateTime(
       initial: tier.saleStart,
       firstDate: today,
       lastDate: eventStart,
       onSelected: (dt) {
         if (dt.isBefore(DateTime.now())) {
-          _showError('Sale start cannot be in the past');
+          if (idx >= 0) {
+            setState(() => _errors['tier_sale_start_$idx'] =
+                'Sale start cannot be in the past');
+          }
           return;
         }
         setState(() {
@@ -559,6 +848,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             tier.saleEnd = null;
           }
         });
+        _updateTicketTierErrors();
       },
     );
   }
@@ -566,16 +856,24 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
   Future<void> _pickTicketSaleEnd(TicketCategoryEntry tier) async {
     final eventStart = _eventStartDay;
     if (eventStart == null) {
-      _showError('Add event date in Venue & Schedule first');
+      setState(() => _errors['ticket_dates'] =
+          'Add event date in Venue & Schedule first');
       return;
     }
+    final idx = _ticketCategories.indexOf(tier);
     if (tier.saleStart == null) {
-      _showError('Set sale start date first');
+      if (idx >= 0) {
+        setState(() => _errors['tier_sale_start_$idx'] =
+            'Set sale start date first');
+      }
       return;
     }
     final firstDay = _dateOnly(tier.saleStart!);
     if (firstDay.isAfter(eventStart)) {
-      _showError('Sale start must be on or before event start date');
+      if (idx >= 0) {
+        setState(() => _errors['tier_sale_start_$idx'] =
+            'Sale start must be on or before event start date');
+      }
       return;
     }
     await _pickDateTime(
@@ -585,10 +883,14 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
       onSelected: (dt) {
         final start = tier.saleStart;
         if (start != null && !dt.isAfter(start)) {
-          _showError('Sale end must be after sale start');
+          if (idx >= 0) {
+            setState(() => _errors['tier_sale_end_$idx'] =
+                'Sale end must be after sale start');
+          }
           return;
         }
         setState(() => tier.saleEnd = dt);
+        _updateTicketTierErrors();
       },
     );
   }
@@ -692,17 +994,20 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
   bool _canApplyStartEndTime({
     required TimeOfDay start,
     required TimeOfDay end,
-    String? contextLabel,
+    String? errorKey,
   }) {
-    final prefix = contextLabel == null ? '' : '$contextLabel: ';
     if (_timeToMinutes(start) == _timeToMinutes(end)) {
-      _showError('${prefix}Start and end time cannot be the same');
+      if (errorKey != null) {
+        setState(() =>
+            _errors[errorKey] = 'Start and end time cannot be the same');
+      }
       return false;
     }
     if (!_isEndAfterStart(start, end)) {
-      _showError(
-        '${prefix}End time must be after start time on the same day',
-      );
+      if (errorKey != null) {
+        setState(() => _errors[errorKey] =
+            'End time must be after start time on the same day');
+      }
       return false;
     }
     return true;
@@ -800,6 +1105,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
     if (_activeSeatTierIndex >= _ticketCategories.length) {
       _activeSeatTierIndex = _ticketCategories.length - 1;
     }
+    _errors.removeWhere((k, _) => k.startsWith('tier_'));
   }
 
   Map<int, int> get _tierSeatCounts => _seatStructure.seatCountsByTier();
@@ -821,10 +1127,12 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             !_canApplyStartEndTime(
               start: time,
               end: _multiDayTemplateEnd!,
+              errorKey: 'multiDayEnd',
             )) {
           return;
         }
         setState(() => _setMultiDayTemplateStart(time));
+        _updateTimingErrors();
       },
     );
   }
@@ -837,15 +1145,18 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             !_canApplyStartEndTime(
               start: _multiDayTemplateStart!,
               end: time,
+              errorKey: 'multiDayEnd',
             )) {
           return;
         }
         setState(() => _setMultiDayTemplateEnd(time));
+        _updateTimingErrors();
       },
     );
   }
 
   Future<void> _pickDayScheduleStart(EventDaySchedule schedule) async {
+    final dateKey = EventDaySchedule.dateKey(schedule.date);
     await _pickTime(
       initial: schedule.startTime,
       onSelected: (time) {
@@ -853,16 +1164,18 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             !_canApplyStartEndTime(
               start: time,
               end: schedule.endTime!,
-              contextLabel: _formatDate(schedule.date),
+              errorKey: 'schedule_$dateKey',
             )) {
           return;
         }
         setState(() => schedule.startTime = time);
+        _updateFieldError('schedule_$dateKey');
       },
     );
   }
 
   Future<void> _pickDayScheduleEnd(EventDaySchedule schedule) async {
+    final dateKey = EventDaySchedule.dateKey(schedule.date);
     await _pickTime(
       initial: schedule.endTime,
       onSelected: (time) {
@@ -870,11 +1183,12 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             !_canApplyStartEndTime(
               start: schedule.startTime!,
               end: time,
-              contextLabel: _formatDate(schedule.date),
+              errorKey: 'schedule_$dateKey',
             )) {
           return;
         }
         setState(() => schedule.endTime = time);
+        _updateFieldError('schedule_$dateKey');
       },
     );
   }
@@ -938,48 +1252,6 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
     };
   }
 
-  bool _validateMultiDaySchedule() {
-    if (_applyTimesToAllDays == null) {
-      _showError('Choose whether to apply the same times to all dates');
-      return false;
-    }
-    _syncDaySchedulesFromDates();
-    if (_applyTimesToAllDays == true) {
-      if (_multiDayTemplateStart == null ||
-          _multiDayStartController.text.trim().isEmpty) {
-        _showError('Select start time for all days');
-        return false;
-      }
-      if (_multiDayTemplateEnd == null ||
-          _multiDayEndController.text.trim().isEmpty) {
-        _showError('Select end time for all days');
-        return false;
-      }
-      if (!_canApplyStartEndTime(
-        start: _multiDayTemplateStart!,
-        end: _multiDayTemplateEnd!,
-      )) {
-        return false;
-      }
-      _applyTemplateToAllDaySchedules();
-      return true;
-    }
-    for (final schedule in _sortedDaySchedules) {
-      if (schedule.startTime == null || schedule.endTime == null) {
-        _showError('Set start and end time for ${_formatDate(schedule.date)}');
-        return false;
-      }
-      if (!_canApplyStartEndTime(
-        start: schedule.startTime!,
-        end: schedule.endTime!,
-        contextLabel: _formatDate(schedule.date),
-      )) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   void _applyShowStartTime(TimeOfDay showStart) {
     _showStartTime = showStart;
     _showStartTimeController.text = _formatTimeAmPm(showStart);
@@ -999,14 +1271,20 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
   Future<void> _pickShowStartTime() async {
     await _pickTime(
       initial: _showStartTime,
-      onSelected: (time) => setState(() => _applyShowStartTime(time)),
+      onSelected: (time) {
+        setState(() => _applyShowStartTime(time));
+        _updateTimingErrors();
+      },
     );
   }
 
   Future<void> _pickGatesOpenTime() async {
     await _pickTime(
       initial: _gatesOpenTime ?? const TimeOfDay(hour: 18, minute: 0),
-      onSelected: (time) => setState(() => _applyGatesOpenTime(time)),
+      onSelected: (time) {
+        setState(() => _applyGatesOpenTime(time));
+        _updateTimingErrors();
+      },
     );
   }
 
@@ -1014,130 +1292,155 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
       '${_formatDate(dt)} ${_formatTimeAmPm(TimeOfDay(hour: dt.hour, minute: dt.minute))}';
 
   bool _validateCurrentStep() {
+    _errors.clear();
     switch (currentStep) {
       case 0:
         if (_organisationName.isEmpty) {
-          _showError('Organisation profile not loaded');
-          return false;
+          _errors['organisationName'] = 'Organisation profile not loaded';
         }
         if (_selectedEventType.isEmpty) {
-          _showError('Select event type');
-          return false;
+          _errors['eventType'] = 'Select event type';
         }
         if (_eventTitleController.text.trim().isEmpty) {
-          _showError('Enter event title');
-          return false;
+          _errors['eventTitle'] = 'Enter event title';
         }
         if (_eventDescriptionController.text.trim().isEmpty) {
-          _showError('Enter event description');
-          return false;
+          _errors['eventDescription'] = 'Enter event description';
         }
         if (_bannerImages.isEmpty) {
-          _showError('Upload at least one event banner image');
-          return false;
+          _errors['bannerImages'] = 'Upload at least one event banner image';
         }
-        return true;
+        break;
       case 1:
         if (_venueNameController.text.trim().isEmpty) {
-          _showError('Enter venue name');
-          return false;
+          _errors['venueName'] = 'Enter venue name';
         }
         if (_venueAddressController.text.trim().isEmpty) {
-          _showError('Enter venue address');
-          return false;
+          _errors['venueAddress'] = 'Enter venue address';
         }
         if (_selectedCity.isEmpty) {
-          _showError('Select city');
-          return false;
+          _errors['city'] = 'Select city';
         }
         if (_eventDates.isEmpty) {
-          _showError('Add at least one event date');
-          return false;
+          _errors['eventDates'] = 'Add at least one event date';
         }
         if (_isMultiDay) {
-          if (!_validateMultiDaySchedule()) return false;
+          if (_applyTimesToAllDays == null) {
+            _errors['multiDayTimesChoice'] =
+                'Choose whether to apply the same times to all dates';
+          } else {
+            _syncDaySchedulesFromDates();
+            if (_applyTimesToAllDays == true) {
+              if (_multiDayTemplateStart == null ||
+                  _multiDayStartController.text.trim().isEmpty) {
+                _errors['multiDayStart'] = 'Select start time for all days';
+              }
+              if (_multiDayTemplateEnd == null ||
+                  _multiDayEndController.text.trim().isEmpty) {
+                _errors['multiDayEnd'] = 'Select end time for all days';
+              }
+              if (_multiDayTemplateStart != null &&
+                  _multiDayTemplateEnd != null) {
+                if (_timeToMinutes(_multiDayTemplateStart!) ==
+                    _timeToMinutes(_multiDayTemplateEnd!)) {
+                  _errors['multiDayEnd'] =
+                      'Start and end time cannot be the same';
+                } else if (!_isEndAfterStart(
+                    _multiDayTemplateStart!, _multiDayTemplateEnd!)) {
+                  _errors['multiDayEnd'] =
+                      'End time must be after start time on the same day';
+                } else {
+                  _applyTemplateToAllDaySchedules();
+                }
+              }
+            } else {
+              for (final schedule in _sortedDaySchedules) {
+                final dateKey = EventDaySchedule.dateKey(schedule.date);
+                if (schedule.startTime == null || schedule.endTime == null) {
+                  _errors['schedule_$dateKey'] =
+                      'Set start and end time for ${_formatDate(schedule.date)}';
+                } else if (_timeToMinutes(schedule.startTime!) ==
+                    _timeToMinutes(schedule.endTime!)) {
+                  _errors['schedule_$dateKey'] =
+                      'Start and end time cannot be the same';
+                } else if (!_isEndAfterStart(
+                    schedule.startTime!, schedule.endTime!)) {
+                  _errors['schedule_$dateKey'] =
+                      'End time must be after start time on the same day';
+                }
+              }
+            }
+          }
         } else {
-          if (_showStartTime == null || _showStartTimeController.text.isEmpty) {
-            _showError('Select show start time');
-            return false;
+          if (_showStartTime == null ||
+              _showStartTimeController.text.isEmpty) {
+            _errors['showStartTime'] = 'Select show start time';
           }
-          if (_gatesOpenTime == null || _gatesOpenTimeController.text.isEmpty) {
-            _showError('Select gates open time');
-            return false;
-          }
-          if (!_isAtLeast30MinBeforeShow(_gatesOpenTime!, _showStartTime!)) {
-            _showError(
-              'Gates must open at least 30 minutes before show start',
-            );
-            return false;
+          if (_gatesOpenTime == null ||
+              _gatesOpenTimeController.text.isEmpty) {
+            _errors['gatesOpenTime'] = 'Select gates open time';
+          } else if (_showStartTime != null &&
+              !_isAtLeast30MinBeforeShow(
+                  _gatesOpenTime!, _showStartTime!)) {
+            _errors['gatesOpenTime'] =
+                'Gates must open at least 30 minutes before show start';
           }
         }
-        return true;
+        break;
       case 2:
         if (_selectedTalentIds.isEmpty) {
-          _showError('Select at least one talent');
-          return false;
+          _errors['talents'] = 'Select at least one talent';
         }
         for (final talentId in _selectedTalentIds) {
           final desc = _activityControllerFor(talentId).text.trim();
           if (desc.isEmpty) {
-            _showError(
-              'Add activity description for ${_talentNameById(talentId)}',
-            );
-            return false;
+            _errors['talent_activity_$talentId'] =
+                'Add activity description for ${_talentNameById(talentId)}';
           }
         }
-        return true;
+        break;
       case 3:
         if (_eventDates.isEmpty) {
-          _showError('Add event date in Venue & Schedule first');
-          return false;
+          _errors['ticket_dates'] =
+              'Add event date in Venue & Schedule first';
         }
         if (_ticketCategories.isEmpty) {
-          _showError('Add at least one ticket category');
-          return false;
+          _errors['ticket_categories'] = 'Add at least one ticket category';
         }
-        final eventStartDay = _eventStartDay!;
+        final eventStartDay = _eventStartDay;
         final now = DateTime.now();
         for (var i = 0; i < _ticketCategories.length; i++) {
           final t = _ticketCategories[i];
-          final label = 'Category ${i + 1}';
           if (t.categoryNameController.text.trim().isEmpty) {
-            _showError('$label: enter category name');
-            return false;
+            _errors['tier_name_$i'] = 'Enter category name';
           }
           final basePrice =
               double.tryParse(t.basePriceController.text.trim()) ?? 0;
-          if (basePrice <= 0) {
-            _showError('$label: enter base price');
-            return false;
+          if (t.basePriceController.text.trim().isEmpty || basePrice <= 0) {
+            _errors['tier_price_$i'] = 'Enter base price';
           }
-          if (t.saleStart == null || t.saleEnd == null) {
-            _showError('$label: set sale start and end');
-            return false;
+          if (t.saleStart == null) {
+            _errors['tier_sale_start_$i'] = 'Set sale start datetime';
+          } else if (t.saleStart!.isBefore(now)) {
+            _errors['tier_sale_start_$i'] =
+                'Sale start cannot be in the past';
+          } else if (eventStartDay != null &&
+              _dateOnly(t.saleStart!).isAfter(eventStartDay)) {
+            _errors['tier_sale_start_$i'] =
+                'Sale start cannot be after event start date';
           }
-          if (t.saleStart!.isBefore(now)) {
-            _showError('$label: sale start cannot be in the past');
-            return false;
-          }
-          if (_dateOnly(t.saleStart!).isAfter(eventStartDay)) {
-            _showError(
-              '$label: sale start cannot be after event start date',
-            );
-            return false;
-          }
-          if (_dateOnly(t.saleEnd!).isAfter(eventStartDay)) {
-            _showError(
-              '$label: sale end cannot be after event start date',
-            );
-            return false;
-          }
-          if (!t.saleEnd!.isAfter(t.saleStart!)) {
-            _showError('$label: sale end must be after sale start');
-            return false;
+          if (t.saleEnd == null) {
+            _errors['tier_sale_end_$i'] = 'Set sale end datetime';
+          } else if (eventStartDay != null &&
+              _dateOnly(t.saleEnd!).isAfter(eventStartDay)) {
+            _errors['tier_sale_end_$i'] =
+                'Sale end cannot be after event start date';
+          } else if (t.saleStart != null &&
+              !t.saleEnd!.isAfter(t.saleStart!)) {
+            _errors['tier_sale_end_$i'] = 'Sale end must be after sale start';
           }
         }
-        return true;
+        break;
       case 4:
         return _validateSeatZonePhase();
       case 5:
@@ -1145,26 +1448,32 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
         if (_cancellationCutoffDate != null &&
             eventStartDay != null &&
             _dateOnly(_cancellationCutoffDate!).isAfter(eventStartDay)) {
-          _showError(
-              'Cancellation cutoff date must be on or before event start date');
-          return false;
+          _errors['cancellationCutoff'] =
+              'Cancellation cutoff date must be on or before event start date';
         }
-        return true;
-      // case 5: e-ticket & delivery (disabled for now)
-      //   if (_deliveryMethods.isEmpty) {
-      //     _showError('Select at least one delivery method');
-      //     return false;
-      //   }
-      //   return true;
+        break;
       case 6:
         if (_salesGoLive == 'scheduled' && _scheduledSalesDateTime == null) {
-          _showError('Set scheduled sales go-live datetime');
-          return false;
+          _errors['scheduledSalesDateTime'] =
+              'Set scheduled sales go-live datetime';
         }
-        return true;
+        break;
+      case 7:
+        if (!_hasValidVenueCapacity()) {
+          _errors['reviewVenueCapacity'] = _ticketSelectionType == 'seat'
+              ? 'Complete the seat map to set venue capacity'
+              : 'Enter venue capacity in the Seat / Zone Map step';
+        }
+        break;
       default:
-        return true;
+        break;
     }
+
+    if (_errors.isNotEmpty) {
+      setState(() {});
+      return false;
+    }
+    return true;
   }
 
   /// Zone events only — seat inventory is in `ticket_selection.seat_structure`
@@ -1328,6 +1637,56 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
     };
   }
 
+  static const _jsonEncoder = JsonEncoder.withIndent('  ');
+
+  void _logCreateEventTraffic({
+    required String action,
+    required String endpoint,
+    dynamic payload,
+    int? statusCode,
+    dynamic response,
+    dynamic error,
+  }) {
+    if (!kDebugMode) return;
+
+    String formatData(dynamic data) {
+      if (data == null) return 'null';
+      if (data is String) {
+        try {
+          final decoded = jsonDecode(data);
+          return _jsonEncoder.convert(decoded);
+        } catch (_) {
+          return data;
+        }
+      }
+      try {
+        return _jsonEncoder.convert(data);
+      } catch (_) {
+        return data.toString();
+      }
+    }
+
+    final String prettyPayload = formatData(payload);
+    final String prettyResponse = formatData(response);
+
+    debugPrint('════════════════════════════════════════════════════════════════');
+    debugPrint('🎪 [CreateEventScreen] ACTION: $action');
+    debugPrint('📍 ENDPOINT: $endpoint');
+    if (payload != null) {
+      debugPrint('📦 PAYLOAD:\n$prettyPayload');
+    }
+    if (statusCode != null) {
+      debugPrint('📊 STATUS CODE: $statusCode');
+    }
+    if (response != null) {
+      debugPrint('📥 RESPONSE:\n$prettyResponse');
+    }
+    if (error != null) {
+      debugPrint('❌ ERROR: $error');
+    }
+    debugPrint('════════════════════════════════════════════════════════════════');
+  }
+
   Future<void> _handlePublish() async {
     final payload = await _buildPayload();
     if (payload == null) {
@@ -1335,15 +1694,43 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
       _showError('Failed to upload images. Please try again.');
       return;
     }
-    // if (kDebugMode) {
-    //   debugPrint(
-    //     'Create event payload (audition/create, is_event: true):\n'
-    //     '${const JsonEncoder.withIndent('  ').convert(payload)}',
-    //   );
-    // }
+
+    final endpoint =
+        '${PrimaryConfigData.domainName}:${ApiEndPoints.auditionCreate}';
+
+    _logCreateEventTraffic(
+      action: 'SUBMIT CREATE EVENT (REQUEST)',
+      endpoint: endpoint,
+      payload: payload,
+    );
+
+    HttpLogger.logEvent('CreateEventScreen.submit', 'Submitting organization event payload', {
+      'domain_name': PrimaryConfigData.domainName,
+      'event_title': _eventTitleController.text.trim(),
+      'payload': payload,
+    });
 
     ref.read(orgEventProvider.notifier).setPayload(payload);
     final created = await ref.read(orgEventProvider.notifier).createEvent();
+    final eventState = ref.read(orgEventProvider);
+
+    _logCreateEventTraffic(
+      action: created
+          ? 'CREATE EVENT SUCCESS (RESPONSE)'
+          : 'CREATE EVENT FAILED (RESPONSE)',
+      endpoint: endpoint,
+      payload: payload,
+      response: eventState.lastResponse ??
+          (created
+              ? eventState.createdEvent?.toJson()
+              : {'error': eventState.error}),
+      error: created ? null : eventState.error,
+    );
+
+    HttpLogger.logEvent('CreateEventScreen.submit', 'Org event creation result', {
+      'created': created,
+      'event_title': _eventTitleController.text.trim(),
+    });
 
     if (!mounted) return;
     if (!created) {
@@ -1364,44 +1751,49 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
   }
 
   bool _validateSeatZonePhase() {
+    _errors.clear();
     switch (_seatZonePhase) {
       case _SeatZonePhase.selectionType:
         if (_ticketSelectionType.isEmpty) {
-          _showError('Select ticket selection type (Zone or Seat)');
-          return false;
+          _errors['ticketSelectionType'] =
+              'Select ticket selection type (Zone or Seat)';
         }
         if (_ticketSelectionType == 'zone' && !_hasValidVenueCapacity()) {
-          _showError('Enter valid venue capacity');
-          return false;
+          _errors['venueCapacity'] = 'Enter valid venue capacity';
         }
-        return true;
+        break;
       case _SeatZonePhase.seatDimensions:
         final rows = int.tryParse(_gridRowsController.text.trim()) ?? 0;
         final cols = int.tryParse(_gridColsController.text.trim()) ?? 0;
-        if (rows < 1 || cols < 1) {
-          _showError('Enter rows and columns (minimum 1 each)');
-          return false;
+        if (rows < 1) {
+          _errors['seatRows'] = 'Enter rows (minimum 1)';
+        } else if (rows > 40) {
+          _errors['seatRows'] = 'Rows cannot exceed 40';
         }
-        if (rows > 40 || cols > 40) {
-          _showError('Grid cannot exceed 40 rows or 40 columns');
-          return false;
+        if (cols < 1) {
+          _errors['seatCols'] = 'Enter columns (minimum 1)';
+        } else if (cols > 40) {
+          _errors['seatCols'] = 'Columns cannot exceed 40';
         }
-        return true;
+        break;
       case _SeatZonePhase.seatStageSide:
         if (_seatStructure.stageSide.isEmpty) {
-          _showError('Select stage / screen side');
-          return false;
+          _errors['stageSide'] = 'Select stage / screen side';
         }
-        return true;
+        break;
       case _SeatZonePhase.seatMapEditor:
         if (_seatStructure.totalSeats < 1) {
-          _showError('Select at least one seat on the grid');
-          return false;
+          _errors['seatMap'] = 'Select at least one seat on the grid';
         }
-        return true;
+        break;
       case _SeatZonePhase.seatPreview:
-        return true;
+        break;
     }
+    if (_errors.isNotEmpty) {
+      setState(() {});
+      return false;
+    }
+    return true;
   }
 
   void _advanceSeatZonePhase() {
@@ -1450,20 +1842,26 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
     if (!_validateCurrentStep()) return;
 
     if (currentStep == 4) {
-      setState(_advanceSeatZonePhase);
+      setState(() {
+        _errors.clear();
+        _advanceSeatZonePhase();
+      });
       return;
     }
 
     if (currentStep < totalSteps - 1) {
-      setState(() => currentStep++);
+      setState(() {
+        _errors.clear();
+        currentStep++;
+      });
       return;
     }
     if (!_hasValidVenueCapacity()) {
-      _showError(
-        _ticketSelectionType == 'seat'
+      setState(() {
+        _errors['reviewVenueCapacity'] = _ticketSelectionType == 'seat'
             ? 'Complete the seat map to set venue capacity'
-            : 'Enter venue capacity in the Seat / Zone Map step',
-      );
+            : 'Enter venue capacity in the Seat / Zone Map step';
+      });
       return;
     }
     _handlePublish();
@@ -1534,7 +1932,11 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                         decoration: BoxDecoration(
                           color: const Color(0xFF2F3135),
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFF3F4248)),
+                          border: Border.all(
+                            color: _errors.containsKey('bannerImages')
+                                ? Colors.redAccent
+                                : const Color(0xFF3F4248),
+                          ),
                         ),
                         child: const Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -1558,6 +1960,13 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             ],
           ),
         ),
+        if (_errors.containsKey('bannerImages')) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['bannerImages']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
         if (_bannerImages.isEmpty) ...[
           const SizedBox(height: 8),
           const Text(
@@ -1666,16 +2075,27 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           label: 'Organisation Name',
           value: _organisationName.isEmpty ? 'Loading...' : _organisationName,
         ),
+        if (_errors.containsKey('organisationName')) ...[
+          const SizedBox(height: 4),
+          Text(
+            _errors['organisationName']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
         const SizedBox(height: 14),
         const ConcertFormLabel(text: 'Event Type'),
         ConcertDropdownTile(
           value: _selectedEventType,
           hintText: 'Select event type',
+          errorText: _errors['eventType'],
           onTap: () => _showSelectionSheet(
             title: 'Select Event Type',
             options: eventTypeOptions,
             selected: _selectedEventType,
-            onSelected: (v) => setState(() => _selectedEventType = v),
+            onSelected: (v) => setState(() {
+              _selectedEventType = v;
+              _updateFieldError('eventType');
+            }),
           ),
         ),
         const SizedBox(height: 14),
@@ -1684,6 +2104,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           controller: _eventTitleController,
           hintText: 'Enter event title',
           maxLength: 150,
+          errorText: _errors['eventTitle'],
+          onChanged: (_) => _updateFieldError('eventTitle'),
         ),
         const SizedBox(height: 14),
         const ConcertFormLabel(text: 'Event Description'),
@@ -1692,6 +2114,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           hintText: 'Describe your event',
           maxLines: 6,
           maxLength: 1000,
+          errorText: _errors['eventDescription'],
+          onChanged: (_) => _updateFieldError('eventDescription'),
         ),
         const SizedBox(height: 14),
         _buildBannerImagesUploadSection(),
@@ -1704,6 +2128,9 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
         schedule.startTime == null ? '' : _formatTimeAmPm(schedule.startTime!);
     final endLabel =
         schedule.endTime == null ? '' : _formatTimeAmPm(schedule.endTime!);
+    final dateKey = EventDaySchedule.dateKey(schedule.date);
+    final errorKey = 'schedule_$dateKey';
+    final hasError = _errors.containsKey(errorKey);
 
     return Container(
       width: double.infinity,
@@ -1712,7 +2139,9 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFF1A1A1A),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF3F4248)),
+        border: Border.all(
+          color: hasError ? Colors.redAccent : const Color(0xFF3F4248),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1750,6 +2179,13 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
               ],
             ),
           ),
+          if (hasError) ...[
+            const SizedBox(height: 8),
+            Text(
+              _errors[errorKey]!,
+              style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );
@@ -1765,6 +2201,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
         ConcertTextField(
           controller: _venueNameController,
           hintText: 'Enter venue name',
+          errorText: _errors['venueName'],
+          onChanged: (_) => _updateFieldError('venueName'),
         ),
         const SizedBox(height: 14),
         const ConcertFormLabel(text: 'Venue Address'),
@@ -1772,6 +2210,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           controller: _venueAddressController,
           hintText: 'Street, area, landmark',
           maxLines: 3,
+          errorText: _errors['venueAddress'],
+          onChanged: (_) => _updateFieldError('venueAddress'),
         ),
         const SizedBox(height: 8),
         SizedBox(
@@ -1806,6 +2246,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                   state: _selectedState,
                   city: _selectedCity,
                 );
+                _updateFieldError('city');
               });
             }
           },
@@ -1816,6 +2257,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           value: _selectedCity,
           hintText:
               _selectedState.isEmpty ? 'Select state first' : 'Select city',
+          errorText: _errors['city'],
           onTap: _selectedState.isEmpty
               ? null
               : () async {
@@ -1825,7 +2267,10 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                     selected: _selectedCity,
                   );
                   if (picked != null) {
-                    setState(() => _selectedCity = picked);
+                    setState(() {
+                      _selectedCity = picked;
+                      _updateFieldError('city');
+                    });
                   }
                 },
         ),
@@ -1847,6 +2292,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             } else {
               _syncDaySchedulesFromDates();
             }
+            _updateFieldError('eventDates');
           }),
         ),
         const SizedBox(height: 10),
@@ -1879,6 +2325,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                         _applyTemplateToAllDaySchedules();
                       }
                     }
+                    _updateFieldError('eventDates');
                   });
                 } else {
                   setState(() {
@@ -1886,6 +2333,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                       ..clear()
                       ..add(normalized);
                     _clearMultiDayScheduleState();
+                    _updateFieldError('eventDates');
                   });
                 }
               }),
@@ -1899,6 +2347,13 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             ),
           ],
         ),
+        if (_errors.containsKey('eventDates')) ...[
+          const SizedBox(height: 4),
+          Text(
+            _errors['eventDates']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
         if (_isMultiDay && _eventDates.isNotEmpty)
           Wrap(
             spacing: 6,
@@ -1908,6 +2363,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                 onDeleted: () => setState(() {
                   _eventDates.remove(d);
                   _daySchedules.remove(EventDaySchedule.dateKey(d));
+                  _updateFieldError('eventDates');
                 }),
                 deleteIconColor: Colors.white54,
                 backgroundColor: const Color(0xFF2F3135),
@@ -1935,7 +2391,10 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                   activeColor: AppColors.notice,
                   onChanged: (value) {
                     if (value == null) return;
-                    setState(() => _onApplyTimesToAllDaysChanged(value));
+                    setState(() {
+                      _onApplyTimesToAllDaysChanged(value);
+                      _updateFieldError('multiDayTimesChoice');
+                    });
                   },
                 ),
               ),
@@ -1952,12 +2411,22 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                   activeColor: AppColors.notice,
                   onChanged: (value) {
                     if (value == null) return;
-                    setState(() => _onApplyTimesToAllDaysChanged(value));
+                    setState(() {
+                      _onApplyTimesToAllDaysChanged(value);
+                      _updateFieldError('multiDayTimesChoice');
+                    });
                   },
                 ),
               ),
             ],
           ),
+          if (_errors.containsKey('multiDayTimesChoice')) ...[
+            const SizedBox(height: 4),
+            Text(
+              _errors['multiDayTimesChoice']!,
+              style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+            ),
+          ],
           if (_applyTimesToAllDays == true) ...[
             const SizedBox(height: 14),
             ConcertFormLabel(
@@ -1974,6 +2443,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                     controller: _multiDayStartController,
                     hintText: 'Select start time',
                     readOnly: true,
+                    errorText: _errors['multiDayStart'],
                     onTap: _pickMultiDayTemplateStart,
                     suffixIcon:
                         const Icon(Icons.access_time, color: Colors.white54),
@@ -1988,6 +2458,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                     controller: _multiDayEndController,
                     hintText: 'Select end time',
                     readOnly: true,
+                    errorText: _errors['multiDayEnd'],
                     onTap: _pickMultiDayTemplateEnd,
                     suffixIcon:
                         const Icon(Icons.access_time, color: Colors.white54),
@@ -2011,6 +2482,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             controller: _showStartTimeController,
             hintText: 'Select show start time',
             readOnly: true,
+            errorText: _errors['showStartTime'],
             onTap: _pickShowStartTime,
             suffixIcon: const Icon(Icons.access_time, color: Colors.white54),
           ),
@@ -2022,6 +2494,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             controller: _gatesOpenTimeController,
             hintText: 'Select gates open time',
             readOnly: true,
+            errorText: _errors['gatesOpenTime'],
             onTap: _pickGatesOpenTime,
             suffixIcon: const Icon(Icons.access_time, color: Colors.white54),
           ),
@@ -2074,6 +2547,13 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           'Select one or more talents and describe what each will do in this concert.',
           style: TextStyle(color: Colors.white54, fontSize: 13),
         ),
+        if (_errors.containsKey('talents')) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['talents']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
         const SizedBox(height: 12),
         if (eventTalents.isLoading)
           const Padding(
@@ -2122,9 +2602,11 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                       final removed =
                           _talentActivityControllers.remove(talent.id);
                       removed?.dispose();
+                      _errors.remove('talent_activity_${talent.id}');
                     } else {
                       _selectedTalentIds.add(talent.id);
                     }
+                    _updateFieldError('talents');
                   });
                 },
                 onOpenProfile: () {
@@ -2150,6 +2632,11 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                             hintText: 'Describe the activity...',
                             maxLines: 3,
                             maxLength: 300,
+                            errorText:
+                                _errors['talent_activity_${talent.id}'],
+                            onChanged: (_) => _updateFieldError(
+                              'talent_activity_${talent.id}',
+                            ),
                           ),
                         ],
                       )
@@ -2201,6 +2688,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           ConcertTextField(
             controller: tier.categoryNameController,
             hintText: 'eg: VIP Pass',
+            errorText: _errors['tier_name_$index'],
+            onChanged: (_) => _updateFieldError('tier_name_$index'),
           ),
           const SizedBox(height: 10),
           const ConcertFormLabel(text: 'Seating Type'),
@@ -2215,6 +2704,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             controller: tier.basePriceController,
             hintText: 'eg: 999',
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            errorText: _errors['tier_price_$index'],
+            onChanged: (_) => _updateFieldError('tier_price_$index'),
           ),
           const SizedBox(height: 8),
           ConcertSwitchRow(
@@ -2230,6 +2721,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             value:
                 tier.saleStart == null ? '' : _formatDateTime(tier.saleStart!),
             hintText: 'Sale start datetime',
+            errorText: _errors['tier_sale_start_$index'],
             onTap: () => _pickTicketSaleStart(tier),
           ),
           const SizedBox(height: 10),
@@ -2239,6 +2731,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           ConcertDropdownTile(
             value: tier.saleEnd == null ? '' : _formatDateTime(tier.saleEnd!),
             hintText: 'Sale end datetime',
+            errorText: _errors['tier_sale_end_$index'],
             onTap: () => _pickTicketSaleEnd(tier),
           ),
           const SizedBox(height: 10),
@@ -2286,6 +2779,20 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
               style: TextStyle(color: Colors.orangeAccent, fontSize: 13),
             ),
           ),
+        if (_errors.containsKey('ticket_dates')) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['ticket_dates']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
+        if (_errors.containsKey('ticket_categories')) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['ticket_categories']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
         const SizedBox(height: 14),
         ...List.generate(_ticketCategories.length, _buildTicketCategoryCard),
         SizedBox(
@@ -2350,6 +2857,7 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                   : '',
           onSelected: (v) => setState(() {
             _ticketSelectionType = v.toLowerCase();
+            _updateFieldError('ticketSelectionType');
             if (_ticketSelectionType == 'zone') {
               _seatStructure.reset();
             } else {
@@ -2357,6 +2865,13 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             }
           }),
         ),
+        if (_errors.containsKey('ticketSelectionType')) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['ticketSelectionType']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
         const SizedBox(height: 8),
         Text(
           _ticketSelectionType == 'zone'
@@ -2373,6 +2888,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             controller: _venueCapacityController,
             hintText: 'eg: 5000',
             keyboardType: TextInputType.number,
+            errorText: _errors['venueCapacity'],
+            onChanged: (_) => _updateFieldError('venueCapacity'),
           ),
           const SizedBox(height: 14),
           _buildImageUploadTile(
@@ -2411,6 +2928,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                 controller: _gridRowsController,
                 hintText: 'e.g. 10',
                 keyboardType: TextInputType.number,
+                errorText: _errors['seatRows'],
+                onChanged: (_) => _updateFieldError('seatRows'),
               ),
             ],
           ),
@@ -2425,6 +2944,8 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                 controller: _gridColsController,
                 hintText: 'e.g. 20',
                 keyboardType: TextInputType.number,
+                errorText: _errors['seatCols'],
+                onChanged: (_) => _updateFieldError('seatCols'),
               ),
             ],
           ),
@@ -2446,8 +2967,18 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
         ConcertChipSelector(
           options: const ['top', 'bottom', 'left', 'right'],
           selected: _seatStructure.stageSide,
-          onSelected: (v) => setState(() => _seatStructure.stageSide = v),
+          onSelected: (v) => setState(() {
+            _seatStructure.stageSide = v;
+            _updateFieldError('stageSide');
+          }),
         ),
+        if (_errors.containsKey('stageSide')) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['stageSide']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
         const SizedBox(height: 16),
         SeatStageIndicator(stageSide: _seatStructure.stageSide),
       ],
@@ -2522,8 +3053,17 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
           config: _seatStructure,
           activeTierIndex: _activeSeatTierIndex,
           tierColors: _ticketTierColors,
-          onChanged: () => setState(() {}),
+          onChanged: () => setState(() {
+            _updateFieldError('seatMap');
+          }),
         ),
+        if (_errors.containsKey('seatMap')) ...[
+          const SizedBox(height: 6),
+          Text(
+            _errors['seatMap']!,
+            style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+          ),
+        ],
       ],
     );
   }
@@ -2567,10 +3107,14 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
               ? ''
               : _formatDate(_cancellationCutoffDate!),
           hintText: 'Select date',
+          errorText: _errors['cancellationCutoff'],
           onTap: () => _pickDate(
             initial: _cancellationCutoffDate,
             lastDate: _eventStartDay,
-            onSelected: (d) => setState(() => _cancellationCutoffDate = d),
+            onSelected: (d) => setState(() {
+              _cancellationCutoffDate = d;
+              _updateFieldError('cancellationCutoff');
+            }),
           ),
         ),
         // Payment & refund policy UI (disabled for now):
@@ -2685,7 +3229,14 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
             'manual',
           ],
           selected: _salesGoLive,
-          onSelected: (v) => setState(() => _salesGoLive = v),
+          onSelected: (v) => setState(() {
+            _salesGoLive = v;
+            if (v != 'scheduled') {
+              _errors.remove('scheduledSalesDateTime');
+            } else {
+              _updateFieldError('scheduledSalesDateTime');
+            }
+          }),
         ),
         if (_salesGoLive == 'scheduled') ...[
           const SizedBox(height: 10),
@@ -2694,9 +3245,13 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
                 ? ''
                 : _formatDateTime(_scheduledSalesDateTime!),
             hintText: 'Scheduled go-live datetime',
+            errorText: _errors['scheduledSalesDateTime'],
             onTap: () => _pickDateTime(
               initial: _scheduledSalesDateTime,
-              onSelected: (dt) => setState(() => _scheduledSalesDateTime = dt),
+              onSelected: (dt) => setState(() {
+                _scheduledSalesDateTime = dt;
+                _updateFieldError('scheduledSalesDateTime');
+              }),
             ),
           ),
         ],
@@ -2744,6 +3299,32 @@ class _CreateEventScreenState extends ConsumerState<CreateEventScreen> {
       children: [
         const ConcertHeaderText(text: 'Review & Publish'),
         const ConcertSectionGap(),
+        if (_errors.containsKey('reviewVenueCapacity')) ...[
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.redAccent.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.redAccent),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.error_outline,
+                    color: Colors.redAccent, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _errors['reviewVenueCapacity']!,
+                    style:
+                        const TextStyle(color: Colors.redAccent, fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(16),

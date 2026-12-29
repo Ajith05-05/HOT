@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/providers/image_upload_provider.dart';
+import 'package:house_of_talent/services/category_service.dart';
 import 'package:house_of_talent/utils/category_utils.dart';
 import 'package:house_of_talent/services/talent_service.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 import 'package:house_of_talent/services/user_services.dart';
 import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:image_picker/image_picker.dart';
@@ -167,11 +169,19 @@ class _CompleteProfilePersonalInfoScreenState
     setState(() => _isLoadingImage = true);
 
     try {
+      HttpLogger.logEvent(
+        'CompleteProfilePersonalInfo._pickAndUploadImage',
+        'Picking and uploading profile avatar: ${image.path}',
+      );
       final uploadedUrl = await ref
           .read(imageUploadProvider.notifier)
           .uploadSingleImage(File(image.path));
 
       if (uploadedUrl != null && uploadedUrl.isNotEmpty) {
+        HttpLogger.logEvent(
+          'CompleteProfilePersonalInfo._pickAndUploadImage',
+          'Avatar uploaded to AWS, saving to customer record: $uploadedUrl',
+        );
         await HiveStorageService.saveProfileImage(uploadedUrl);
         final userId = HiveStorageService.getUserId();
         if (userId != null) {
@@ -241,6 +251,10 @@ class _CompleteProfilePersonalInfoScreenState
     if (userId == null) return false;
 
     try {
+      HttpLogger.logEvent(
+        'CompleteProfilePersonalInfo._syncCustomerNameIfChanged',
+        'Syncing changed customer name: "$newName" for userId: $userId',
+      );
       final response = await UserServices.updateUserDetails(
         payload: {'name': newName},
         userId: userId,
@@ -249,6 +263,10 @@ class _CompleteProfilePersonalInfoScreenState
       if (result['success'] == 1) {
         await HiveStorageService.saveName(newName);
         _initialCustomerName = newName;
+        HttpLogger.logEvent(
+          'CompleteProfilePersonalInfo._syncCustomerNameIfChanged',
+          'Customer name synced successfully to "$newName"',
+        );
         return true;
       }
       return false;
@@ -593,13 +611,13 @@ class _CompleteProfilePersonalInfoScreenState
     return null;
   }
 
-  // Categories come from filter-products `result.filters`.
   Future<void> _fetchCategories() async {
     try {
-      final names = await CategoryUtils.fetchNamesFromFilterProducts();
+      final response = await CategoryService.getCategories();
+      final data = jsonDecode(response.body);
       if (!mounted) return;
       setState(() {
-        _allCategories = CategoryUtils.mapsFromNames(names);
+        _allCategories = CategoryService.mapsFromGetAllBody(data);
         _categories = _allCategories;
         _isLoadingCategories = false;
       });
@@ -1418,6 +1436,10 @@ class _CompleteProfilePersonalInfoScreenState
     final uploadedUrls = <String>[..._networkImageUrls];
 
     for (final selectedImage in _selectedImages) {
+      HttpLogger.logEvent(
+        'CompleteProfilePersonalInfo._onNext',
+        'Uploading portfolio image: ${selectedImage.path}',
+      );
       final url = await ref
           .read(imageUploadProvider.notifier)
           .uploadSingleImage(File(selectedImage.path));
@@ -1427,6 +1449,11 @@ class _CompleteProfilePersonalInfoScreenState
     }
 
     if (mounted) Navigator.pop(context);
+
+    HttpLogger.logEvent(
+      'CompleteProfilePersonalInfo._onNext',
+      'Completed portfolio images upload, total: ${uploadedUrls.length}',
+    );
 
     if (uploadedUrls.length < _networkImageUrls.length) {
       if (mounted) {

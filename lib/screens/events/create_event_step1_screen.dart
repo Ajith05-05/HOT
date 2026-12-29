@@ -4,9 +4,9 @@ import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/models/subscription_plan_model.dart';
 import 'package:house_of_talent/models/event_category_model.dart';
 import 'package:house_of_talent/screens/events/events_providers.dart';
-import 'package:house_of_talent/screens/home/home_providers.dart';
 import 'package:house_of_talent/screens/events/create_event_step2_screen.dart';
 import 'package:house_of_talent/screens/plans/choose_plan_screen.dart';
+import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
 
@@ -22,6 +22,7 @@ class _CreateEventStep1ScreenState
     extends ConsumerState<CreateEventStep1Screen> {
   String? _selectedEventType;
   final TextEditingController _eventNameController = TextEditingController();
+  final TextEditingController _aboutController = TextEditingController();
   DateTime? _selectedDate;
   String? _selectedTimeSlot;
   final List<String> _timeSlots = [
@@ -30,6 +31,68 @@ class _CreateEventStep1ScreenState
     'Evening',
     'Night',
   ];
+  final Map<String, String> _errors = {};
+  bool _hasSubmitted = false;
+
+  void _updateFieldError(String fieldKey) {
+    if (!_hasSubmitted) return;
+    setState(() {
+      final error = _getFieldError(fieldKey);
+      if (error == null) {
+        _errors.remove(fieldKey);
+      } else {
+        _errors[fieldKey] = error;
+      }
+    });
+  }
+
+  String? _getFieldError(String fieldKey) {
+    switch (fieldKey) {
+      case 'eventType':
+        if (_selectedEventType == null || _selectedEventType!.trim().isEmpty) {
+          return 'Please select event type';
+        }
+        return null;
+      case 'eventName':
+        if (_eventNameController.text.trim().isEmpty) {
+          return 'Please enter event name';
+        }
+        return null;
+      case 'about':
+        if (_aboutController.text.trim().isEmpty) {
+          return 'Please enter details about the event';
+        }
+        return null;
+      case 'date':
+        if (_selectedDate == null) {
+          return 'Please select event date';
+        }
+        return null;
+      case 'timeSlot':
+        if (_selectedTimeSlot == null || _selectedTimeSlot!.trim().isEmpty) {
+          return 'Please select a time slot';
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  bool _validateStep1() {
+    final fields = ['eventType', 'eventName', 'about', 'date', 'timeSlot'];
+    final Map<String, String> newErrors = {};
+    for (final f in fields) {
+      final err = _getFieldError(f);
+      if (err != null) {
+        newErrors[f] = err;
+      }
+    }
+    setState(() {
+      _errors.clear();
+      _errors.addAll(newErrors);
+    });
+    return newErrors.isEmpty;
+  }
 
   @override
   void initState() {
@@ -38,13 +101,21 @@ class _CreateEventStep1ScreenState
       _checkSubscriptionPlan();
       if (!mounted) return;
       ref.read(eventCategoriesStateProvider.notifier).fetchEventCategories();
-      ref.read(homeTalentsProvider.notifier).fetchTalentsAndCategories();
     });
     // No default date - user must select one
     // Set default time slot
     _selectedTimeSlot = _timeSlots[0];
+    _eventNameController.addListener(() => _updateFieldError('eventName'));
+    _aboutController.addListener(() => _updateFieldError('about'));
   }
+
   void _checkSubscriptionPlan() {
+    final businessType =
+        (HiveStorageService.getBusinessType() ?? '').toLowerCase().trim();
+    if (businessType == 'talent' || businessType == 'pr') {
+      return; // Talents and PRs are exempt from customer subscription plan requirements
+    }
+
     final subscriptionState = ref.read(subscriptionProvider);
     final plan = subscriptionState.plan;
     final bool isExpired =
@@ -54,7 +125,8 @@ class _CreateEventStep1ScreenState
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       messenger.clearSnackBars();
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(
           content: Text(
             'Please upgrade to create events',
@@ -89,6 +161,7 @@ class _CreateEventStep1ScreenState
   @override
   void dispose() {
     _eventNameController.dispose();
+    _aboutController.dispose();
     super.dispose();
   }
 
@@ -100,7 +173,7 @@ class _CreateEventStep1ScreenState
       firstDate: oneWeekFromNow,
       lastDate: DateTime(2100),
       builder: (context, child) {
-        return Theme( 
+        return Theme(
           data: Theme.of(context).copyWith(
             colorScheme: const ColorScheme.dark(
               primary: AppColors.rainbowAccent,
@@ -118,22 +191,14 @@ class _CreateEventStep1ScreenState
       setState(() {
         _selectedDate = picked;
       });
+      _updateFieldError('date');
     }
   }
 
   void _onContinue() {
-    // Always clear focus from this screen before navigating forward.
     FocusScope.of(context).unfocus();
-    if (_selectedEventType == null ||
-        _eventNameController.text.trim().isEmpty ||
-        _selectedDate == null ||
-        _selectedTimeSlot == null) {
-      AppMessenger.showSnackBar(context, 
-        const SnackBar(
-          content: Text('Please fill all fields'),
-          backgroundColor: Colors.red,
-        ),
-      );
+    _hasSubmitted = true;
+    if (!_validateStep1()) {
       return;
     }
 
@@ -144,7 +209,8 @@ class _CreateEventStep1ScreenState
     int eventID = categoryIndexMap[_selectedEventType] ?? -1;
 
     if (eventID == -1) {
-      AppMessenger.showSnackBar(context, 
+      AppMessenger.showSnackBar(
+        context,
         const SnackBar(
           content: Text('Invalid event type selected'),
           backgroundColor: Colors.red,
@@ -163,6 +229,7 @@ class _CreateEventStep1ScreenState
           eventName: _eventNameController.text.trim(),
           eventDate: _selectedDate!,
           eventTime: _selectedTimeSlot!,
+          aboutEvent: _aboutController.text.trim(),
         ),
       ),
     );
@@ -272,6 +339,12 @@ class _CreateEventStep1ScreenState
                               decoration: BoxDecoration(
                                 color: const Color(0xFF3A3A3A),
                                 borderRadius: BorderRadius.circular(15),
+                                border: Border.all(
+                                  color: _errors['eventType'] != null
+                                      ? Colors.redAccent
+                                      : Colors.transparent,
+                                  width: 1,
+                                ),
                               ),
                               child: DropdownButtonHideUnderline(
                                 child: DropdownButton<String>(
@@ -302,14 +375,29 @@ class _CreateEventStep1ScreenState
                                       ),
                                     );
                                   }).toList(),
-                                  onChanged: (String? newValue){
+                                  onChanged: (String? newValue) {
                                     setState(() {
                                       _selectedEventType = newValue;
                                     });
+                                    _updateFieldError('eventType');
                                   },
                                 ),
                               ),
                             ),
+                            if (_errors['eventType'] != null) ...[
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Text(
+                                  _errors['eventType']!,
+                                  style: const TextStyle(
+                                    color: Colors.redAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
 
                             SizedBox(height: screenHeight * 0.02),
                             // Event Name
@@ -330,6 +418,12 @@ class _CreateEventStep1ScreenState
                               decoration: BoxDecoration(
                                 color: const Color(0xFF3A3A3A),
                                 borderRadius: BorderRadius.circular(15),
+                                border: Border.all(
+                                  color: _errors['eventName'] != null
+                                      ? Colors.redAccent
+                                      : Colors.transparent,
+                                  width: 1,
+                                ),
                               ),
                               child: TextField(
                                 controller: _eventNameController,
@@ -347,6 +441,77 @@ class _CreateEventStep1ScreenState
                                 ),
                               ),
                             ),
+                            if (_errors['eventName'] != null) ...[
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Text(
+                                  _errors['eventName']!,
+                                  style: const TextStyle(
+                                    color: Colors.redAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            SizedBox(height: screenHeight * 0.02),
+                            Text(
+                              'About Event',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: screenWidth * 0.045,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              textScaler: const TextScaler.linear(1.0),
+                            ),
+                            SizedBox(height: screenHeight * 0.015),
+                            Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: screenWidth * 0.04,
+                                vertical: screenHeight * 0.01,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF3A3A3A),
+                                borderRadius: BorderRadius.circular(15),
+                                border: Border.all(
+                                  color: _errors['about'] != null
+                                      ? Colors.redAccent
+                                      : Colors.transparent,
+                                  width: 1,
+                                ),
+                              ),
+                              child: TextField(
+                                controller: _aboutController,
+                                maxLines: 4,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: screenWidth * 0.04,
+                                ),
+                                decoration: InputDecoration(
+                                  hintText: 'Type here about your event',
+                                  hintStyle: TextStyle(
+                                    color: Colors.grey,
+                                    fontSize: screenWidth * 0.04,
+                                  ),
+                                  border: InputBorder.none,
+                                ),
+                              ),
+                            ),
+                            if (_errors['about'] != null) ...[
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Text(
+                                  _errors['about']!,
+                                  style: const TextStyle(
+                                    color: Colors.redAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
                             SizedBox(height: screenHeight * 0.02),
                             // Event Date
                             Text(
@@ -369,6 +534,12 @@ class _CreateEventStep1ScreenState
                                 decoration: BoxDecoration(
                                   color: const Color(0xFF3A3A3A),
                                   borderRadius: BorderRadius.circular(15),
+                                  border: Border.all(
+                                    color: _errors['date'] != null
+                                        ? Colors.redAccent
+                                        : Colors.transparent,
+                                    width: 1,
+                                  ),
                                 ),
                                 child: Row(
                                   mainAxisAlignment:
@@ -395,6 +566,20 @@ class _CreateEventStep1ScreenState
                                 ),
                               ),
                             ),
+                            if (_errors['date'] != null) ...[
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Text(
+                                  _errors['date']!,
+                                  style: const TextStyle(
+                                    color: Colors.redAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
 
                             SizedBox(height: screenHeight * 0.02),
 
@@ -422,6 +607,7 @@ class _CreateEventStep1ScreenState
                                     setState(() {
                                       _selectedTimeSlot = slot;
                                     });
+                                    _updateFieldError('timeSlot');
                                   },
                                   child: Container(
                                     padding: EdgeInsets.symmetric(
@@ -449,6 +635,20 @@ class _CreateEventStep1ScreenState
                                 );
                               }).toList(),
                             ),
+                            if (_errors['timeSlot'] != null) ...[
+                              const SizedBox(height: 6),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Text(
+                                  _errors['timeSlot']!,
+                                  style: const TextStyle(
+                                    color: Colors.redAccent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
 
                             SizedBox(height: screenHeight * 0.05),
                           ],

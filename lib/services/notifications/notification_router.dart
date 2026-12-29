@@ -9,6 +9,7 @@ import 'package:house_of_talent/screens/pr/my_talent_works.dart';
 import 'package:house_of_talent/screens/pr/pr_events_list_screen.dart';
 import 'package:house_of_talent/screens/pr/pr_work_detail_screen.dart';
 import 'package:house_of_talent/screens/organization/org_audition_detail_screen.dart';
+import 'package:house_of_talent/screens/organization/org_event_detail_screen.dart';
 import 'package:house_of_talent/screens/talent/talent_auditions_screen.dart';
 import 'package:house_of_talent/screens/talent/work_request_detail_screen.dart';
 import 'package:house_of_talent/services/audition_service.dart';
@@ -46,7 +47,8 @@ class NotificationRouter {
     if (currentUserId == null) return normalized;
 
     try {
-      final response = await OrderServices.getOrderById(orderId);
+      final response = await OrderServices.getOrderById(orderId)
+          .timeout(const Duration(seconds: 2));
       final parsed = jsonDecode(response.body);
       final data = parsed['result']?['data'];
       if (data is List && data.isNotEmpty && data.first is Map) {
@@ -71,7 +73,8 @@ class NotificationRouter {
 
   static Future<int?> _talentProductIdFromOrder(int orderId) async {
     try {
-      final response = await OrderServices.getOrderById(orderId);
+      final response = await OrderServices.getOrderById(orderId)
+          .timeout(const Duration(seconds: 2));
       final parsed = jsonDecode(response.body);
       final data = parsed['result']?['data'];
       if (data is List && data.isNotEmpty && data.first is Map) {
@@ -153,7 +156,7 @@ class NotificationRouter {
       "type=${payload.type}",
     );
 
-    if (payload.type == 'chat') {
+    if (payload.isChat) {
       await _routeToChat(payload, navigatorKey, currentUserType);
     } else if (payload.type == 'audition_request' ||
         payload.type == 'audition_finalized' ||
@@ -165,15 +168,37 @@ class NotificationRouter {
       await _routeToAuditionResponse(payload, navigatorKey, currentUserType);
     } else if (payload.type == 'org_event_created') {
       await _routeToOrgEventCreated(payload, navigatorKey, currentUserType);
+    } else if (payload.type == 'org_event_talent_response') {
+      await _routeToOrgEventTalentResponse(payload, navigatorKey);
     } else if (payload.type == 'event_created' ||
         payload.type == 'order_status_update' ||
         payload.type == 'order_request_accepted' ||
         payload.type == 'order_request_declined' ||
-        payload.type == 'pr_assigned') {
+        payload.type == 'pr_assigned' ||
+        payload.type == 'pr_request_accepted' ||
+        payload.type == 'pr_request_declined') {
       await _routeToEventDetail(payload, navigatorKey, currentUserType);
     } else {
       print("⚠️ Unknown notification type: ${payload.type}");
     }
+  }
+
+  /// A talent accepted/declined the organization's event invite — open the
+  /// event, whose line-up shows each talent's answer.
+  static Future<void> _routeToOrgEventTalentResponse(
+    NotificationPayload payload,
+    GlobalKey<NavigatorState> navigatorKey,
+  ) async {
+    final eventId = payload.eventId ?? payload.orderId;
+    if (eventId == null || eventId <= 0) return;
+
+    while (navigatorKey.currentState == null) {
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    await Future.delayed(const Duration(milliseconds: 300));
+    navigatorKey.currentState?.push(
+      fadeRoute(OrgEventDetailScreen(eventId: eventId)),
+    );
   }
 
   /// Organization concert/event invite — deep link screen wired later.
@@ -332,40 +357,56 @@ class NotificationRouter {
     GlobalKey<NavigatorState> navigatorKey,
     String currentUserType,
   ) async {
-    if (!payload.isValid) {
-      print("⚠️ Notification missing orderId or orderNumber");
+    final orderId = payload.orderId ?? payload.eventId;
+    if (orderId == null || orderId <= 0) {
+      print("⚠️ Notification missing valid orderId or eventId");
       return;
     }
 
     // Wait until navigator exists (Cold-start safety)
-    while (navigatorKey.currentState == null) {
+    int waitCount = 0;
+    while (navigatorKey.currentState == null && waitCount < 50) {
       await Future.delayed(const Duration(milliseconds: 100));
+      waitCount++;
     }
-    await Future.delayed(const Duration(milliseconds: 300));
+    if (navigatorKey.currentState == null) {
+      print("⚠️ Navigator currentState is null. Routing aborted.");
+      return;
+    }
+    await Future.delayed(const Duration(milliseconds: 250));
+
+    String roleToUse = currentUserType.trim().toLowerCase();
+    if (roleToUse.isEmpty || roleToUse == 'null') {
+      roleToUse =
+          (HiveStorageService.getBusinessType() ?? '').trim().toLowerCase();
+    }
+    if (roleToUse.isEmpty || roleToUse == 'null') {
+      if (HiveStorageService.getProductId() != null) {
+        roleToUse = 'talent';
+      } else if (HiveStorageService.getPRId() != null) {
+        roleToUse = 'pr';
+      } else {
+        roleToUse = 'customer';
+      }
+    }
 
     final effectiveUserType = await _resolveEffectiveUserTypeForOrder(
-      payload.orderId!,
-      currentUserType,
+      orderId,
+      roleToUse,
     );
 
     // Determine if this is a private (Talent<->PR) chat.
-    // We use the explicit chat_type value to distinguish:
-    //   "talent_pr"      → private between Talent and PR
-    //   "customer_talent", "customer_pr", "group" → public/group chat
-    // Customers always open the non-private group view.
     bool isPrivateChat = false;
     if (effectiveUserType == 'customer') {
       isPrivateChat = false;
     } else {
-      // Only treat as private when the payload explicitly says talent_pr.
       isPrivateChat = payload.chatType == 'talent_pr';
     }
 
-    globals.currentlyOpenOrderId = payload.orderId;
+    globals.currentlyOpenOrderId = orderId;
     globals.currentlyIsPrivate = isPrivateChat;
 
     String screenChatType = 'customer_talent';
-
     if (effectiveUserType == 'talent') {
       screenChatType = isPrivateChat ? 'talent_pr' : 'customer_talent';
     } else if (effectiveUserType == 'pr') {
@@ -375,34 +416,24 @@ class NotificationRouter {
     }
 
     String contactName = 'Chat';
-
     if (payload.senderName.isNotEmpty) {
-      // Use the actual sender's name from the notification payload if available
       contactName = payload.senderName;
+    } else if (payload.orderNumber.isNotEmpty) {
+      contactName = payload.orderNumber;
     } else {
-      // Fallback logic if senderName is missing
       if (effectiveUserType == 'customer') {
-        // For customer, title with the event name if available, else generic
-        contactName = payload.orderNumber.isNotEmpty
-            ? payload.orderNumber
-            : 'Talent / PR';
+        contactName = 'Talent / PR';
       } else {
-        // For Talent/PR: Title with the specific person they are chatting with
-        // Try to include the Event Name/Order Number in the title if the name is missing
-        String role = isPrivateChat
+        contactName = isPrivateChat
             ? (effectiveUserType == 'pr' ? 'Talent' : 'PR')
             : 'Customer';
-
-        contactName = payload.orderNumber.isNotEmpty
-            ? "${payload.orderNumber} ($role)"
-            : role;
       }
     }
 
     navigatorKey.currentState?.push(
       fadeRoute(
         ChatScreen(
-          orderId: payload.orderId!,
+          orderId: orderId,
           contactName: contactName,
           senderType: effectiveUserType,
           chatType: screenChatType,
@@ -453,7 +484,10 @@ class NotificationRouter {
       // Resolve the actual talent order id so WorkRequestDetailScreen can show
       // correct status/actions (Accept/Decline).
       final productId = HiveStorageService.getProductId();
-      if (productId != null && routeEventId != null) {
+      final bool needsOrderIdResolution = talentOrderId == null ||
+          payload.type == 'event_created' ||
+          (routeEventId != null && talentOrderId == routeEventId);
+      if (needsOrderIdResolution && productId != null && routeEventId != null) {
         try {
           final ordersResponse =
               await OrderServices.getAllTalentOrders(productId, '');

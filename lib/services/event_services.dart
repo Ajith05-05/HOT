@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 
 import 'package:house_of_talent/config/api_end_points.dart';
 import 'package:house_of_talent/models/talent_mini_model.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:house_of_talent/config/primary_config_data.dart';
+import 'package:house_of_talent/services/http_logger.dart';
 
 class EventServices {
   ///
@@ -68,14 +70,24 @@ class EventServices {
   /// [priceRangeFrom] - minimum price
   /// [priceRangeTo] - maximum price
   /// [categories] - list of talent category names
-  /// [eventName] - event type name (e.g., "Shop Opening")
-  ///
+
   static Future<http.Response> filterTalentsSimplified(
     int priceRangeFrom,
     int priceRangeTo,
-    List<String> categories,
-    String eventName,
-  ) async {
+    List<String> categories, {
+    bool initialLoad = false,
+    bool includePriceRange = false,
+  }) async {
+    final findPayload = <String, dynamic>{};
+    if (!initialLoad) {
+      if (includePriceRange) {
+        findPayload["price_range_from"] = priceRangeFrom;
+        findPayload["price_range_to"] = priceRangeTo;
+      }
+      if (categories.isNotEmpty) {
+        findPayload["category"] = categories;
+      }
+    }
     return http.post(
       Uri.parse(
           "${PrimaryConfigData.domainName}:${ApiEndPoints.filterTalentsForEvent}"),
@@ -83,12 +95,7 @@ class EventServices {
         "domain_name": PrimaryConfigData.domainName,
         "user_id": PrimaryConfigData.userId,
         "extras": {
-          "find": {
-            "price_range_from": priceRangeFrom,
-            "price_range_to": priceRangeTo,
-            "category": categories,
-            "event_name": eventName,
-          }
+          "find": findPayload,
         }
       }),
       headers: <String, String>{
@@ -136,39 +143,83 @@ class EventServices {
   ///
   /// Function to get all customer orders/events
   ///
-  static Future<http.Response> getAllCustomerOrders(int customerId) async {
-    return http.post(
-      Uri.parse(
-          "${PrimaryConfigData.domainName}:${ApiEndPoints.getAllCustomerEvents}"),
-      body: jsonEncode(<String, dynamic>{
-        "domain_name": PrimaryConfigData.domainName,
-        "user_id": PrimaryConfigData.userId,
-        "extras": {
-          "find": {"customer_id": customerId}
-        }
-      }),
-      headers: <String, String>{
-        'Content-Type': 'application/json; charset=UTF-8',
-      },
+  static Future<http.Response> getAllCustomerOrders(int? customerId) async {
+    final uri = Uri.parse(
+        "${PrimaryConfigData.domainName}:${ApiEndPoints.getAllCustomerEvents}");
+    final headers = <String, String>{
+      'Content-Type': 'application/json; charset=UTF-8',
+    };
+    final body = jsonEncode(<String, dynamic>{
+      "domain_name": PrimaryConfigData.domainName,
+      "user_id": PrimaryConfigData.userId,
+      "extras": {
+        "find": {"customer_id": customerId}
+      }
+    });
+
+    debugPrint('═══════════════════════════════════════════════════════════════');
+    debugPrint('🚀 [CUSTOMER MY EVENTS] API REQUEST');
+    debugPrint('📍 ENDPOINT: $uri');
+    debugPrint('📦 PAYLOAD: $body');
+    debugPrint('═══════════════════════════════════════════════════════════════');
+
+    final response = await HttpLogger.logRequest(
+      tag: 'EventServices.getAllCustomerOrders',
+      method: 'POST',
+      uri: uri,
+      headers: headers,
+      body: body,
+      send: () => http.post(uri, body: body, headers: headers),
     );
+
+    debugPrint('═══════════════════════════════════════════════════════════════');
+    debugPrint('📥 [CUSTOMER MY EVENTS] API RESPONSE (${response.statusCode})');
+    debugPrint('📍 ENDPOINT: $uri');
+    debugPrint('📦 PAYLOAD: $body');
+    debugPrint('📄 RESPONSE: ${response.body}');
+    debugPrint('═══════════════════════════════════════════════════════════════');
+
+    return response;
   }
 
   static Future<http.Response> getCustomerOrder(
-      int customerId, int eventId) async {
-    return http.post(
-      Uri.parse(
-          "${PrimaryConfigData.domainName}:${ApiEndPoints.getAllCustomerEvents}"),
-      body: jsonEncode(<String, dynamic>{
-        "domain_name": PrimaryConfigData.domainName,
-        "user_id": PrimaryConfigData.userId,
-        "extras": {
-          "find": {"customer_id": customerId, "event_id": eventId}
-        }
-      }),
-      headers: <String, String>{
-        'Content-Type': 'application/json; charset=UTF-8',
-      },
+      int? customerId, int? eventId) async {
+    final uri = Uri.parse(
+        "${PrimaryConfigData.domainName}:${ApiEndPoints.getAllCustomerEvents}");
+    final headers = <String, String>{
+      'Content-Type': 'application/json; charset=UTF-8',
+    };
+    final body = jsonEncode(<String, dynamic>{
+      "domain_name": PrimaryConfigData.domainName,
+      "user_id": PrimaryConfigData.userId,
+      "extras": {
+        "find": {"customer_id": customerId, "event_id": eventId}
+      }
+    });
+
+    debugPrint('═══════════════════════════════════════════════════════════════');
+    debugPrint('🚀 [CUSTOMER EVENT CARD / DETAIL] API REQUEST');
+    debugPrint('📍 ENDPOINT: $uri');
+    debugPrint('📦 PAYLOAD: $body');
+    debugPrint('═══════════════════════════════════════════════════════════════');
+
+    final response = await HttpLogger.logRequest(
+      tag: 'EventServices.getCustomerOrder',
+      method: 'POST',
+      uri: uri,
+      headers: headers,
+      body: body,
+      send: () => http.post(uri, body: body, headers: headers),
     );
+
+    debugPrint('═══════════════════════════════════════════════════════════════');
+    debugPrint('📥 [CUSTOMER EVENT CARD / DETAIL] API RESPONSE (${response.statusCode})');
+    debugPrint('📍 ENDPOINT: $uri');
+    debugPrint('📦 PAYLOAD: $body');
+    debugPrint('📄 RESPONSE: ${response.body}');
+    debugPrint('═══════════════════════════════════════════════════════════════');
+
+    return response;
   }
 
   ///
@@ -240,24 +291,31 @@ class EventServices {
       "available_count": availableCount,
       "subscription_plan": subscriptionPlan
     };
-    print(dataToSend);
-    return http.post(
-      Uri.parse("${PrimaryConfigData.domainName}:${ApiEndPoints.submitEvent}"),
-      body: jsonEncode(<String, dynamic>{
-        "domain_name": PrimaryConfigData.domainName,
-        "user_id": PrimaryConfigData.userId,
-        "payload": {
-          "event_creation": dataToSend,
-          "new_value": {"status": "Requested", "system_label": "Requested"},
-          "old_value": {"status": "", "system_label": ""},
-        },
-        "extras": {
-          "find": {"id": ""}
-        }
-      }),
-      headers: <String, String>{
-        'Content-Type': 'application/json; charset=UTF-8',
+    final uri =
+        Uri.parse("${PrimaryConfigData.domainName}:${ApiEndPoints.submitEvent}");
+    final headers = <String, String>{
+      'Content-Type': 'application/json; charset=UTF-8',
+    };
+    final body = jsonEncode(<String, dynamic>{
+      "domain_name": PrimaryConfigData.domainName,
+      "user_id": PrimaryConfigData.userId,
+      "payload": {
+        "event_creation": dataToSend,
+        "new_value": {"status": "Requested", "system_label": "Requested"},
+        "old_value": {"status": "", "system_label": ""},
       },
+      "extras": {
+        "find": {"id": ""}
+      }
+    });
+
+    return HttpLogger.logRequest(
+      tag: 'EventServices.submitEvent',
+      method: 'POST',
+      uri: uri,
+      headers: headers,
+      body: body,
+      send: () => http.post(uri, body: body, headers: headers),
     );
   }
 
@@ -294,6 +352,44 @@ class EventServices {
       headers: <String, String>{
         'Content-Type': 'application/json; charset=UTF-8',
       },
+    );
+  }
+
+  /// Appends and invites new talents to an existing event
+  static Future<http.Response> inviteTalentsToExistingEvent({
+    required int eventId,
+    required List<Map<String, dynamic>> updatedTalentsList,
+  }) async {
+    final endpoint = ApiEndPoints.editEvent.startsWith(':')
+        ? ApiEndPoints.editEvent.substring(1)
+        : ApiEndPoints.editEvent;
+    final uri = Uri.parse("${PrimaryConfigData.domainName}:$endpoint");
+
+    final body = jsonEncode(<String, dynamic>{
+      "domain_name": PrimaryConfigData.domainName,
+      "user_id": PrimaryConfigData.userId,
+      "payload": {
+        "event_creation": {
+          "talents": updatedTalentsList,
+          "invite_count": updatedTalentsList.length,
+        },
+      },
+      "extras": {
+        "find": {"id": eventId}
+      }
+    });
+
+    final headers = <String, String>{
+      'Content-Type': 'application/json; charset=UTF-8',
+    };
+
+    return HttpLogger.logRequest(
+      tag: 'EventServices.inviteTalentsToExistingEvent',
+      method: 'POST',
+      uri: uri,
+      headers: headers,
+      body: body,
+      send: () => http.post(uri, headers: headers, body: body),
     );
   }
 }

@@ -23,6 +23,7 @@ class UserOrgEventsScreen extends ConsumerStatefulWidget {
 class _UserOrgEventsScreenState extends ConsumerState<UserOrgEventsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  String? _selectedEventId;
 
   @override
   void initState() {
@@ -51,10 +52,10 @@ class _UserOrgEventsScreenState extends ConsumerState<UserOrgEventsScreen> {
     }).toList();
   }
 
-  void _openEvent(OrgEventModel event) {
+  Future<void> _openEvent(OrgEventModel event) async {
     final eventId = parseOrgEventId(event.id);
     if (eventId == null) return;
-    Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => UserOrgEventDetailScreen(eventId: eventId),
@@ -151,13 +152,27 @@ class _UserOrgEventsScreenState extends ConsumerState<UserOrgEventsScreen> {
                                 padding: orgEventListPadding(context),
                                 itemCount: filtered.length,
                                 separatorBuilder: (_, __) =>
-                                    const SizedBox(height: 16),
+                                    const SizedBox(height: 20),
                                 itemBuilder: (context, index) {
                                   final event = filtered[index];
+                                  final eventKey = event.id ?? 'event_$index';
+                                  final isFocused = _selectedEventId == eventKey;
+
                                   return Center(
                                     child: UserOrgEventCard(
+                                      key: ValueKey(eventKey),
                                       event: event,
                                       width: cardWidth,
+                                      isExpanded: isFocused,
+                                      onToggleExpand: () {
+                                        setState(() {
+                                          if (_selectedEventId == eventKey) {
+                                            _selectedEventId = null;
+                                          } else {
+                                            _selectedEventId = eventKey;
+                                          }
+                                        });
+                                      },
                                       onTap: () => _openEvent(event),
                                     ),
                                   );
@@ -184,7 +199,10 @@ class _UserOrgEventsScreenState extends ConsumerState<UserOrgEventsScreen> {
             ),
             child: TextField(
               controller: _searchController,
-              onChanged: (value) => setState(() => _query = value),
+              onChanged: (value) => setState(() {
+                _query = value;
+                _selectedEventId = null;
+              }),
               style: const TextStyle(color: Colors.white),
               decoration: const InputDecoration(
                 hintText: 'Search events',
@@ -202,20 +220,78 @@ class _UserOrgEventsScreenState extends ConsumerState<UserOrgEventsScreen> {
   }
 
   Widget _buildLoadingList(BuildContext context, double cardWidth) {
+    final cardHeight = (cardWidth * 0.65).clamp(215.0, 260.0);
     return ListView.separated(
       padding: orgEventListPadding(context),
-      itemCount: 4,
-      separatorBuilder: (_, __) => const SizedBox(height: 16),
+      itemCount: 3,
+      separatorBuilder: (_, __) => const SizedBox(height: 20),
       itemBuilder: (_, __) => Center(
         child: Shimmer.fromColors(
-          baseColor: const Color(0xFF1A1A1A),
-          highlightColor: Colors.grey[700]!,
+          baseColor: const Color(0xFF18181D),
+          highlightColor: Colors.grey[800]!,
           child: Container(
             width: cardWidth,
-            height: cardWidth * (9 / 16),
+            height: cardHeight,
+            padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A1A1A),
-              borderRadius: BorderRadius.circular(16),
+              color: const Color(0xFF18181D),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: Colors.white.withOpacity(0.06)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 58,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF222228),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  height: 18,
+                  width: cardWidth * 0.55,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF222228),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  height: 12,
+                  width: cardWidth * 0.8,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF222228),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+                const Spacer(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      height: 16,
+                      width: 80,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF222228),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    Container(
+                      height: 32,
+                      width: 85,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF222228),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+              ],
             ),
           ),
         ),

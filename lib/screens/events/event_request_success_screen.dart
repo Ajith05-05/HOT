@@ -121,28 +121,30 @@ class _EventRequestSuccessScreenState extends State<EventRequestSuccessScreen> {
                   SizedBox(height: screenHeight * 0.15),
 
                   // Home Link
-                  GestureDetector(
-                    onTap: () {
-                      Navigator.pushAndRemoveUntil(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) =>
-                              const HomeScreen(initialTabIndex: 2),
-                        ),
-                        (route) => false,
-                      );
-                    },
-                    child: Text(
-                      'Home',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: screenWidth * 0.045,
-                        decoration: TextDecoration.underline,
-                        decorationColor: Colors.white,
-                      ),
-                      textScaler: const TextScaler.linear(1.0),
-                    ),
-                  ),
+                  // GestureDetector(
+                  //   onTap: () {
+                  //     Navigator.pushAndRemoveUntil(
+                  //       context,
+                  //       MaterialPageRoute(
+                  //         builder: (context) =>
+                  //             const HomeScreen(initialTabIndex: 2),
+                  //       ),
+                  //       (route) => false,
+                  //     );
+                  //   },
+                  //   child: Text(
+                  //     'Home',
+                  //     style: TextStyle(
+                  //       color: Colors.white,
+                  //       fontSize: screenWidth * 0.045,
+                  //       decoration: TextDecoration.underline,
+                  //       decorationColor: Colors.white,
+                  //     ),
+                  //     textScaler: const TextScaler.linear(1.0),
+                  //   ),
+                  // ),
+              
+              
                 ],
               ),
             ),
