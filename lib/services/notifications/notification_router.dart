@@ -20,6 +20,7 @@ import 'package:house_of_talent/services/user_services.dart';
 import 'notification_payload_model.dart';
 import 'package:house_of_talent/global_variables.dart' as globals;
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/utils/pr_notification_utils.dart';
 
 // Fade transition helper
 PageRouteBuilder fadeRoute(Widget page) {
@@ -542,10 +543,96 @@ class NotificationRouter {
 
     if (routeUserType == 'pr') {
       int? talentProductId = payload.talentProductId;
+      final bool isOrderResponseType =
+          payload.type == 'order_request_accepted' ||
+              payload.type == 'order_request_declined';
+
       if (talentProductId == null &&
-          payload.type == 'pr_assigned' &&
+          (payload.type == 'pr_assigned' || isOrderResponseType) &&
           routeOrderId != null) {
         talentProductId = await _talentProductIdFromOrder(routeOrderId);
+      }
+
+      if (isOrderResponseType && routeOrderId != null) {
+        Map<String, dynamic>? orderData;
+        try {
+          final response = await OrderServices.getOrderById(routeOrderId);
+          final parsed = jsonDecode(response.body);
+          final data = parsed['result']?['data'];
+          if (data is List && data.isNotEmpty && data.first is Map) {
+            orderData = Map<String, dynamic>.from(data.first as Map);
+          }
+        } catch (e) {
+          print("⚠️ Failed to fetch PR order data for notification tap: $e");
+        }
+
+        final bool assignedToThisPr = orderData != null &&
+            isOrderAssignedToPr(
+              orderData,
+              prId: HiveStorageService.getPRId(),
+              prUserId: HiveStorageService.getUserId(),
+            );
+
+        if (orderData != null && assignedToThisPr) {
+          navigatorKey.currentState?.push(
+            fadeRoute(
+              PRWorkDetailScreen(orderData: orderData),
+            ),
+          );
+          return;
+        }
+
+        // If the talent's linked PR is not assigned on the order yet, open
+        // MyTalentWorkScreen so they can inspect details and Move to My Work.
+        final tid = talentProductId ??
+            int.tryParse(orderData?['talent_id']?.toString() ?? '') ??
+            int.tryParse(orderData?['product_id']?.toString() ?? '');
+        if (tid != null) {
+          final talent = await _loadTalentModelForPr(tid);
+          if (talent != null) {
+            if (!talent.allowPr) {
+              final talentName = talent.name;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                final ctx = navigatorKey.currentContext;
+                if (ctx == null) return;
+                AppMessenger.showSnackBar(
+                  ctx,
+                  SnackBar(
+                    backgroundColor: Colors.black,
+                    duration: const Duration(seconds: 1),
+                    content: Text(
+                      'You Need Permission to handle $talentName events.',
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ),
+                );
+              });
+              return;
+            }
+            navigatorKey.currentState?.push(
+              fadeRoute(
+                MyTalentWorkScreen(talent: talent),
+              ),
+            );
+            return;
+          }
+        }
+
+        if (orderData != null) {
+          navigatorKey.currentState?.push(
+            fadeRoute(
+              PRWorkDetailScreen(orderData: orderData),
+            ),
+          );
+          return;
+        }
+
+        navigatorKey.currentState?.push(
+          fadeRoute(
+            const PREventsListScreen(),
+          ),
+        );
+        return;
       }
 
       final tid = talentProductId;

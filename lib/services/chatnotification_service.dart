@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:house_of_talent/config/api_end_points.dart';
 import 'package:house_of_talent/config/primary_config_data.dart';
+import 'package:house_of_talent/services/user_services.dart';
+import 'package:house_of_talent/utils/pr_notification_utils.dart';
 
 class TalentChatNotificationService {
   static Future<void> sendNotificationToPR({
@@ -623,21 +625,34 @@ class EventNotificationService {
 
   static Future<void> sendOrderStatusNotificationToPR({
     required int prId,
+    int? prCustomerId,
+    int? talentProductId,
     required int orderId,
     int? eventId,
     required String eventName,
     required bool isAccepted,
     String? senderName,
     String? senderImage,
+    String? eventDate,
+    String? eventTime,
+    String? eventCity,
+    String? eventAddress,
+    String? customerName,
   }) async {
     final actor =
         (senderName ?? '').trim().isEmpty ? 'Talent' : senderName!.trim();
     final title = isAccepted
         ? '$actor marked event as Interested'
         : '$actor declined the event';
-    final body = isAccepted
-        ? '$actor is interested in $eventName. Talent chat is now unlocked.'
-        : '$actor declined $eventName.';
+    final body = buildPrOrderStatusNotificationBody(
+      actor: actor,
+      eventName: eventName,
+      isAccepted: isAccepted,
+      eventDate: eventDate,
+      eventTime: eventTime,
+      eventCity: eventCity,
+      customerName: customerName,
+    );
 
     final notificationPayload = {
       "type": "pr",
@@ -647,6 +662,15 @@ class EventNotificationService {
       "body": body,
       "order_id": orderId.toString(),
       if (eventId != null && eventId > 0) "event_id": eventId.toString(),
+      if (talentProductId != null && talentProductId > 0)
+        "talent_product_id": talentProductId.toString(),
+      if ((eventDate ?? '').trim().isNotEmpty) "event_date": eventDate!.trim(),
+      if ((eventTime ?? '').trim().isNotEmpty) "event_time": eventTime!.trim(),
+      if ((eventCity ?? '').trim().isNotEmpty) "event_city": eventCity!.trim(),
+      if ((eventAddress ?? '').trim().isNotEmpty)
+        "event_address": eventAddress!.trim(),
+      if ((customerName ?? '').trim().isNotEmpty)
+        "customer_name": customerName!.trim(),
       "user_event_name": eventName,
       "timestamp": DateTime.now().toIso8601String(),
       "sender_name": actor,
@@ -669,27 +693,104 @@ class EventNotificationService {
       );
     }
 
+    bool wasDelivered(http.Response response) {
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        return false;
+      }
+      try {
+        final parsed = jsonDecode(response.body);
+        if (parsed is Map && parsed['success'] != 1) return false;
+      } catch (_) {}
+      return true;
+    }
+
     try {
-      var response = await postWithFind({"publicrelation_id": prId});
-      bool delivered =
-          response.statusCode == 200 || response.statusCode == 201;
+      final candidateFinds = <Map<String, dynamic>>[];
+      if (prCustomerId != null && prCustomerId > 0) {
+        candidateFinds.add({"id": prCustomerId});
+      }
+      if (prId > 0) {
+        candidateFinds.add({"publicrelation_id": prId});
+        if (prCustomerId != prId) {
+          candidateFinds.add({"id": prId, "business_type": "pr"});
+        }
+      }
+
+      http.Response? lastResponse;
+      bool delivered = false;
+      for (final find in candidateFinds) {
+        final response = await postWithFind(find);
+        lastResponse = response;
+        if (wasDelivered(response)) {
+          delivered = true;
+          break;
+        }
+      }
+
       if (delivered) {
-        try {
-          final parsed = jsonDecode(response.body);
-          if (parsed is Map && parsed['success'] != 1) delivered = false;
-        } catch (_) {}
-      }
-      if (!delivered) {
-        response = await postWithFind({"id": prId, "business_type": "pr"});
-      }
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        print("✅ Order status notification sent to PR ID: $prId");
+        print(
+            "✅ Order status notification sent to PR (prId: $prId, customerId: $prCustomerId)");
       } else {
         print(
-            "❌ Failed to send order status notification to PR: ${response.body}");
+            "❌ Failed to send order status notification to PR: ${lastResponse?.body}");
       }
     } catch (e) {
       print("🚨 Order status notification to PR error: $e");
+    }
+  }
+
+  /// Resolves both order-assigned PRs (`pr_details` / `publicrelation_id`) and
+  /// talent-linked PRs (`my_talents`) and notifies each once with full event
+  /// details when the talent marks an event Interested or Declined.
+  static Future<void> notifyPrsForTalentOrderStatus({
+    required Map<String, dynamic> order,
+    required int orderId,
+    int? eventId,
+    required String eventName,
+    required bool isAccepted,
+    int? talentProductId,
+    String? senderName,
+    String? senderImage,
+  }) async {
+    List<dynamic> allPrUsers = const [];
+    try {
+      final response = await UserServices.getAllPrUsers();
+      final decoded = jsonDecode(response.body);
+      final rawList = decoded['result']?['data'];
+      if (rawList is List) {
+        allPrUsers = rawList;
+      }
+    } catch (e) {
+      print("⚠️ Could not fetch PR users for order status notification: $e");
+    }
+
+    final targets = resolvePrTargetsForOrder(
+      order,
+      allPrUsers: allPrUsers,
+      talentProductId: talentProductId,
+    );
+    if (targets.isEmpty) return;
+
+    final details = extractEventNotificationDetails(order);
+    for (final target in targets) {
+      final primaryId = target.primaryId;
+      if (primaryId == null) continue;
+      await sendOrderStatusNotificationToPR(
+        prId: target.publicRelationId ?? primaryId,
+        prCustomerId: target.customerId,
+        talentProductId: talentProductId,
+        orderId: orderId,
+        eventId: eventId,
+        eventName: eventName,
+        isAccepted: isAccepted,
+        senderName: senderName,
+        senderImage: senderImage,
+        eventDate: details.eventDate,
+        eventTime: details.eventTime,
+        eventCity: details.eventCity,
+        eventAddress: details.eventAddress,
+        customerName: details.customerName,
+      );
     }
   }
 
@@ -877,37 +978,54 @@ class EventNotificationService {
     String title = 'New Event Request',
     String body = 'New event request received. Tap to view details.',
   }) async {
-    final payload = {
-      "domain_name": PrimaryConfigData.domainName,
-      "user_id": PrimaryConfigData.userId,
-      "extras": {
-        // Target the PR by their customer id so the device
-        // tokens stored on the PR user document are used.
-        "find": {"id": prId},
-        "payload": {
-          "type": "pr",
-          "notification_type": "event_created",
-          "title": title,
-          "body": body,
-          "event_id": eventId.toString(),
-          "order_id": eventId.toString(),
-          "user_event_name": eventName,
-          "talent_product_id": talentProductId.toString(),
-          "timestamp": DateTime.now().toIso8601String(),
-          "sender_name": "House Of Talent",
-        }
-      },
-    };
-
-    try {
-      final response = await http.post(
+    Future<http.Response> postWithFind(Map<String, dynamic> find) {
+      final payload = {
+        "domain_name": PrimaryConfigData.domainName,
+        "user_id": PrimaryConfigData.userId,
+        "extras": {
+          "find": find,
+          "payload": {
+            "type": "pr",
+            "notification_type": "event_created",
+            "title": title,
+            "body": body,
+            "event_id": eventId.toString(),
+            "order_id": eventId.toString(),
+            "user_event_name": eventName,
+            "talent_product_id": talentProductId.toString(),
+            "timestamp": DateTime.now().toIso8601String(),
+            "sender_name": "House Of Talent",
+          }
+        },
+      };
+      return http.post(
         Uri.parse(
             "${PrimaryConfigData.domainName}:${ApiEndPoints.sendIndividualNotification}"),
         headers: {'Content-Type': 'application/json; charset=UTF-8'},
         body: jsonEncode(payload),
       );
+    }
 
-      if (response.statusCode == 200 || response.statusCode == 201) {
+    bool wasDelivered(http.Response response) {
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        return false;
+      }
+      try {
+        final parsed = jsonDecode(response.body);
+        if (parsed is Map && parsed['success'] != 1) return false;
+      } catch (_) {}
+      return true;
+    }
+
+    try {
+      // Target the PR by their customer id first so device tokens stored on
+      // the PR user document are used, then fall back to publicrelation_id.
+      var response = await postWithFind({"id": prId});
+      if (!wasDelivered(response)) {
+        response = await postWithFind({"publicrelation_id": prId});
+      }
+
+      if (wasDelivered(response)) {
         print("✅ Event-created notification sent to PR ID: $prId");
       } else {
         print(

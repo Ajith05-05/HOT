@@ -980,34 +980,13 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen>
               "⚠️ Unable to send customer status notification: customer_id/order_id missing.");
         }
 
-        // Also notify assigned PR so PRWorkDetailScreen updates live and unlocks Talent chat
+        // Notify assigned PRs and PRs linked to this talent via my_talents
+        // with event details so the PR receives the request immediately.
         if (parsedOrderId != null) {
-          final prDetailsVal = _orderData!['pr_details'];
-          final List<dynamic> prList = prDetailsVal is List
-              ? prDetailsVal
-              : prDetailsVal is Map
-                  ? [prDetailsVal]
-                  : const [];
-          final Set<int> prIdsToNotify = {};
-          for (final entry in prList) {
-            if (entry is! Map) continue;
-            final status =
-                (entry['status'] ?? '').toString().toLowerCase().trim();
-            final id = int.tryParse(entry['id']?.toString() ?? '');
-            if (id != null &&
-                id > 0 &&
-                (status == 'accept' ||
-                    status == 'accepted' ||
-                    status == 'requested' ||
-                    status == 'pending')) {
-              prIdsToNotify.add(id);
-            }
-          }
-          final legacyPr = int.tryParse(
-              _orderData!['publicrelation_id']?.toString() ?? '');
-          if (legacyPr != null && legacyPr > 0) {
-            prIdsToNotify.add(legacyPr);
-          }
+          final int? talentProductId =
+              int.tryParse(_orderData!['talent_id']?.toString() ?? '') ??
+                  int.tryParse(_orderData!['product_id']?.toString() ?? '') ??
+                  HiveStorageService.getProductId();
           final senderName = ((_orderData!['talent_name'] ??
                       _orderData!['name'] ??
                       HiveStorageService.getName() ??
@@ -1016,17 +995,16 @@ class _WorkRequestDetailScreenState extends State<WorkRequestDetailScreen>
               .trim();
           final senderImage =
               (_orderData!['talent_profile_image']?.toString() ?? '').trim();
-          for (final prId in prIdsToNotify) {
-            await EventNotificationService.sendOrderStatusNotificationToPR(
-              prId: prId,
-              orderId: parsedOrderId,
-              eventId: parsedEventId,
-              eventName: eventNameForNotification,
-              isAccepted: isAccept,
-              senderName: senderName,
-              senderImage: senderImage,
-            );
-          }
+          await EventNotificationService.notifyPrsForTalentOrderStatus(
+            order: Map<String, dynamic>.from(_orderData!),
+            orderId: parsedOrderId,
+            eventId: parsedEventId,
+            eventName: eventNameForNotification,
+            isAccepted: isAccept,
+            talentProductId: talentProductId,
+            senderName: senderName,
+            senderImage: senderImage,
+          );
         }
 
         // Refresh order data from API

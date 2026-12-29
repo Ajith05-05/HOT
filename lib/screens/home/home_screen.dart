@@ -39,6 +39,7 @@ import 'package:house_of_talent/widgets/app_nav_header.dart';
 import 'package:house_of_talent/widgets/shimmer_widgets.dart';
 import 'package:house_of_talent/widgets/selectable_chip.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/utils/home_back_navigation.dart';
 import 'package:house_of_talent/services/notifications/notification_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -467,8 +468,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ? (ref.watch(orgUserProvider).user?.organizationLogo ?? '').trim()
         : '';
 
-    return WillPopScope(
-      onWillPop: _handleWillPop,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop) return;
+        _handleBackNavigation();
+      },
       child: Scaffold(
         backgroundColor: AppColors.homeGradientBottom,
         body: Column(
@@ -650,48 +655,58 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  Future<bool> _handleWillPop() async {
-    // If not on Home tab, go to Home tab instead of popping the route
-    if (_selectedIndex != 0) {
-      setState(() {
-        _selectedIndex = 0;
-      });
-      return false;
-    }
-
-    // On Home tab: first back should bring list to top.
-    if (_homeScrollController.hasClients &&
-        _homeScrollController.offset > _scrollToTopThresholdPx) {
-      _homeScrollController.animateTo(
-        0,
-        duration: const Duration(milliseconds: 420),
-        curve: Curves.easeOutCubic,
-      );
-      return false;
-    }
-
-    // On Home tab: require double back press to exit
+  void _handleBackNavigation() {
+    final bool isScrolledDown = _homeScrollController.hasClients &&
+        _homeScrollController.offset > _scrollToTopThresholdPx;
     final now = DateTime.now();
-    if (_lastBackPressedAt == null ||
-        now.difference(_lastBackPressedAt!) > const Duration(seconds: 2)) {
-      _lastBackPressedAt = now;
-      if (mounted) {
-        final messenger = ScaffoldMessenger.of(context);
-        messenger.clearSnackBars();
-        AppMessenger.showSnackBar(
-          context,
-          SnackBar(
-            content: const Text('Press back again to exit the app.'),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
-        );
-      }
-      return false;
-    }
 
-    SystemNavigator.pop();
-    return false;
+    final action = resolveHomeBackAction(
+      selectedIndex: _selectedIndex,
+      isScrolledDown: isScrolledDown,
+      lastBackPressedAt: _lastBackPressedAt,
+      now: now,
+    );
+
+    switch (action) {
+      case HomeBackAction.goToHomeTab:
+        // Always return to Home tab (index 0) first across all 4 logins, and
+        // reset exit timer so the user sees Home before closing.
+        _lastBackPressedAt = null;
+        if (mounted) {
+          ScaffoldMessenger.of(context).clearSnackBars();
+        }
+        _onItemTapped(0);
+        return;
+
+      case HomeBackAction.scrollToTop:
+        _lastBackPressedAt = null;
+        _homeScrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 420),
+          curve: Curves.easeOutCubic,
+        );
+        return;
+
+      case HomeBackAction.promptExit:
+        _lastBackPressedAt = now;
+        if (mounted) {
+          final messenger = ScaffoldMessenger.of(context);
+          messenger.clearSnackBars();
+          AppMessenger.showSnackBar(
+            context,
+            const SnackBar(
+              content: Text('Press back again to exit the app.'),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+        return;
+
+      case HomeBackAction.exitApp:
+        SystemNavigator.pop();
+        return;
+    }
   }
 
   Widget _buildComingSoon(double screenWidth, String feature) {

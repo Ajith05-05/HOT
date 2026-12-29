@@ -14,6 +14,7 @@ import 'package:house_of_talent/utils/app_size.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/utils/event_dedupe_utils.dart';
 
 class ReviewEventDetailsScreen extends ConsumerStatefulWidget {
   final String eventName;
@@ -41,13 +42,18 @@ class ReviewEventDetailsScreen extends ConsumerStatefulWidget {
 class _ReviewEventDetailsScreenState
     extends ConsumerState<ReviewEventDetailsScreen> {
   bool _isSubmitting = false;
+  bool _hasSubmitted = false;
 
   Future<void> _submitEventRequest() async {
+    if (_isSubmitting || _hasSubmitted) return;
+
     setState(() {
       _isSubmitting = true;
     });
 
     try {
+      final uniqueSelectedTalents = dedupeTalentsById(widget.selectedTalents);
+
       // Get user details
       final userId = HiveStorageService.getUserId();
       final userName = HiveStorageService.getName();
@@ -69,7 +75,7 @@ class _ReviewEventDetailsScreenState
       final statuses = parsedStatusFlowData["result"]["data"][0]["statuses"];
 
       // Determine if multiple celebrities are selected
-      final bool alongMultipleCelebrity = widget.selectedTalents.length > 1;
+      final bool alongMultipleCelebrity = uniqueSelectedTalents.length > 1;
 
       // Prepare complete address string
       final eventLocation = widget.eventDetails['event_location'] ?? {};
@@ -95,7 +101,9 @@ class _ReviewEventDetailsScreenState
         'address': fullAddress,
         'event_location': eventLocation,
         'about_event': widget.eventDetails['about_event'] ?? '',
-        'selected_talent_prices': _buildSelectedTalentPrices(),
+        'selected_talent_prices': _buildSelectedTalentPrices(
+          uniqueSelectedTalents,
+        ),
         if (isPrUser) 'created_by_pr': true,
         if (isPrUser && currentPrId != null) 'creator_pr_id': currentPrId,
       };
@@ -113,7 +121,7 @@ class _ReviewEventDetailsScreenState
         'event_category_name': widget.eventCategoryName,
         'event_category_id': widget.eventCategoryId,
         'event_date': widget.eventDate,
-        'selected_talents_count': widget.selectedTalents.length,
+        'selected_talents_count': uniqueSelectedTalents.length,
         'subscription_plan': subscriptionPlanString,
         'forms_data': formsData,
       });
@@ -125,7 +133,7 @@ class _ReviewEventDetailsScreenState
         widget.eventCategoryId,
         widget.eventDate,
         formsData,
-        widget.selectedTalents,
+        uniqueSelectedTalents,
         statuses,
         userId,
         userName,
@@ -142,11 +150,11 @@ class _ReviewEventDetailsScreenState
         'response': parseCreateEventResponse,
       });
 
-      setState(() {
-        _isSubmitting = false;
-      });
-
       if (parseCreateEventResponse["success"] == 1) {
+        // Lock submission permanently once the backend confirms creation so
+        // the button cannot be tapped again while notifications are sent.
+        _hasSubmitted = true;
+
         HttpLogger.logEvent('ReviewEventDetailsScreen.submit', 'Event request created successfully', {
           'domain_name': PrimaryConfigData.domainName,
           'result': parseCreateEventResponse['result'],
@@ -171,6 +179,11 @@ class _ReviewEventDetailsScreenState
           ),
         );
       } else {
+        if (mounted) {
+          setState(() {
+            _isSubmitting = false;
+          });
+        }
         HttpLogger.logEvent('ReviewEventDetailsScreen.submit', 'Event creation unsuccessful', {
           'domain_name': PrimaryConfigData.domainName,
           'response': parseCreateEventResponse,
@@ -185,9 +198,11 @@ class _ReviewEventDetailsScreenState
       }
     } catch (e, st) {
       HttpLogger.logEvent('ReviewEventDetailsScreen.submit', 'Submit event request failed: $e\n$st');
-      setState(() {
-        _isSubmitting = false;
-      });
+      if (mounted && !_hasSubmitted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
       if (!mounted) return;
       AppMessenger.showSnackBar(context, 
         const SnackBar(
@@ -332,7 +347,9 @@ class _ReviewEventDetailsScreenState
           final prHasTalent = myTalents.any((entry) {
             if (entry is Map) {
               final map = Map<String, dynamic>.from(entry);
-              final tid = _extractInt(map['talent_id']);
+              final tid = _extractInt(
+                map['talent_id'] ?? map['product_id'] ?? map['id'],
+              );
               return tid != null && tid == talentProductId;
             }
             if (entry is int) return entry == talentProductId;
@@ -535,11 +552,13 @@ class _ReviewEventDetailsScreenState
               Padding(
                 padding: EdgeInsets.all(screenWidth * 0.04),
                 child: GradientButton(
-                  onPressed: _isSubmitting ? null : _submitEventRequest,
+                  onPressed: (_isSubmitting || _hasSubmitted)
+                      ? null
+                      : _submitEventRequest,
                   height: 44,
                   width: double.infinity,
                   borderRadius: 22,
-                  child: _isSubmitting
+                  child: (_isSubmitting || _hasSubmitted)
                       ? const SizedBox(
                           width: 18,
                           height: 18,
@@ -605,9 +624,11 @@ class _ReviewEventDetailsScreenState
     return null;
   }
 
-  List<Map<String, dynamic>> _buildSelectedTalentPrices() {
+  List<Map<String, dynamic>> _buildSelectedTalentPrices(
+    List<Map<String, dynamic>> selectedTalents,
+  ) {
     final List<Map<String, dynamic>> prices = [];
-    for (final talent in widget.selectedTalents) {
+    for (final talent in selectedTalents) {
       final t = Map<String, dynamic>.from(talent);
       final int? talentId = _extractInt(t['id']);
       if (talentId == null) continue;
