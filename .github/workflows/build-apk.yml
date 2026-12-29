@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android-apk:
@@ -64,3 +64,33 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest-apk"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
+          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          NOTES=$(cat <<EOF
+          Release APK built from \`main\` (\`${SHORT_SHA}\`) with Flutter \`3.44.1\`.
+
+          - SHA-256: \`${SHA256}\`
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+            gh release edit "$TAG" \
+              --title "House of Talent Release APK (latest)" \
+              --notes "$NOTES" \
+              --target "$GITHUB_SHA" \
+              --latest
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "House of Talent Release APK (latest)" \
+              --notes "$NOTES" \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
+
