@@ -1,15 +1,19 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:house_of_talent/main.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/providers/gettalents_provider.dart';
 import 'package:house_of_talent/screens/talent/work_request_detail_screen.dart';
+import 'package:house_of_talent/services/notifications/notification_service.dart';
 import 'package:house_of_talent/services/order_services.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
 import 'package:house_of_talent/widgets/selectable_chip.dart';
 import 'package:house_of_talent/utils/app_size.dart';
 import 'package:intl/intl.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/utils/event_dedupe_utils.dart';
+import 'package:house_of_talent/utils/pr_notification_utils.dart';
 
 class MyTalentWorkScreen extends StatefulWidget {
   final TalentModel talent;
@@ -34,6 +38,7 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
   int _interestedSubTabIndex = 0; // 0 = Interested, 1 = Declined
   int idFromTalent = 0;
   final Set<int> _movingOrderIds = {};
+  StreamSubscription<int>? _orderRefreshSub;
 
   List<Map<String, dynamic>> _extractPrDetails(Map<String, dynamic> order) {
     final value = order['pr_details'];
@@ -113,11 +118,18 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
           _interestedSubTabIndex = _interestedSubTabController.index;
         });
       }
-    });    _fetchTalentOrders();
+    });
+    _fetchTalentOrders();
+    _orderRefreshSub =
+        PushNotificationService.orderRefreshStream.listen((_) {
+      if (!mounted) return;
+      _fetchTalentOrders();
+    });
   }
 
   @override
   void dispose() {
+    _orderRefreshSub?.cancel();
     _tabController.dispose();
     _interestedSubTabController.dispose();
     super.dispose();
@@ -344,7 +356,10 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
       final data = jsonDecode(response.body);
       if (!mounted) return;
       if (data['success'] == 1 && data['result']?['data'] != null) {
-        final List<dynamic> rawOrders = data['result']['data'];
+        final List<dynamic> rawOrders = dedupeOrderRows(
+          data['result']['data'],
+          defaultTalentId: widget.talent.id,
+        );
         // Exclude orders that are already assigned to this PR, so that
         // "My Talents" only shows events where some other PR (or none)
         // is assigned. Those with this PR assigned will appear in
@@ -352,35 +367,31 @@ class _MyTalentWorkScreenState extends State<MyTalentWorkScreen>
         final int? currentPrId = HiveStorageService.getPRId();
         final List<dynamic> orders = rawOrders.where((order) {
           if (currentPrId == null) return true;
-          if (order is! Map) return true;
           final orderMap = Map<String, dynamic>.from(order);
           // Keep only orders that are NOT already assigned to this PR
           // (checking both publicrelation_id and pr_details).
           return !_isAssignedToPr(orderMap, currentPrId);
         }).toList();
         setState(() {
-          _requestedOrders = orders
-              .where((order) =>
-                  (order['status'] as String?)?.toLowerCase() == 'requested')
-              .toList();
+          _requestedOrders = orders.where((order) {
+            final key = resolveOrderStatusKey(order);
+            return key == 'requested' || key == 'request pending';
+          }).toList();
           _interestedOrders = orders
-              .where((order) =>
-                  (order['status'] as String?)?.toLowerCase() == 'interested')
+              .where((order) => resolveOrderStatusKey(order) == 'interested')
               .toList();
-          _declinedOrders = orders
-              .where((order) =>
-                  (order['status'] as String?)?.toLowerCase() ==
-                      'not interested' ||
-                  (order['status'] as String?)?.toLowerCase() == 'declined')
-              .toList();
-          _confirmedOrders = orders
-              .where((order) =>
-                  (order['status'] as String?)?.toLowerCase() == 'confirmed')
-              .toList();
+          _declinedOrders = orders.where((order) {
+            final key = resolveOrderStatusKey(order);
+            return key == 'not interested' || key == 'declined';
+          }).toList();
+          _confirmedOrders = orders.where((order) {
+            final key = resolveOrderStatusKey(order);
+            return key == 'confirmed' || key == 'event day';
+          }).toList();
           _paymentRequestedConfirmedOrders = orders
-              .where((order) =>
-                  (order['status'] as String?)?.toLowerCase() ==
-                  'payment requested')
+              .where(
+                (order) => resolveOrderStatusKey(order) == 'payment requested',
+              )
               .toList();
           pastOrders = _interestedOrders +
               _declinedOrders +

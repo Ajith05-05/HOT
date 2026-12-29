@@ -4,9 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:house_of_talent/services/event_services.dart';
 import 'package:house_of_talent/services/hive_storage_service.dart';
-import 'package:house_of_talent/services/order_services.dart';
 import 'package:house_of_talent/models/event_category_model.dart';
 import 'package:house_of_talent/services/http_logger.dart';
+import 'package:house_of_talent/utils/event_dedupe_utils.dart';
 
 /// Holds the list of events returned from the API along with loading/error flags.
 class EventsState {
@@ -44,8 +44,12 @@ class EventsState {
 class EventsNotifier extends StateNotifier<EventsState> {
   EventsNotifier() : super(EventsState.initial());
 
+  int _fetchRequestSeq = 0;
+
   /// Fetches events from the backend and stores the parsed list in state.
   Future<void> fetchEvents() async {
+    final int requestSeq = ++_fetchRequestSeq;
+
     state = state.copyWith(
       isLoading: true,
       hasError: false,
@@ -63,96 +67,13 @@ class EventsNotifier extends StateNotifier<EventsState> {
       }
 
       final response = await EventServices.getAllCustomerOrders(userId);
+      if (requestSeq != _fetchRequestSeq) return;
       final data = jsonDecode(response.body);
 
       if (data['success'] == 1 && data['status_code'] == 200) {
         final dynamic result = data['result'];
-        final List<Map<String, dynamic>> parsedEvents = [];
-
-        if (result is Map<String, dynamic>) {
-          // NEW API: grouped events
-          if (result['events'] is List) {
-            final List events = result['events'];
-            HttpLogger.logEvent(
-              'EventsNotifier.fetchEvents',
-              'Parsing grouped events from response (count: ${events.length})',
-            );
-
-            for (final eventGroup in events) {
-              if (eventGroup is! Map) continue;
-
-              final eventId = eventGroup['event_id'];
-              if (eventId == null) continue;
-
-              final List<dynamic> groupedEvents =
-                  (eventGroup['events'] as List?) ?? [];
-              if (groupedEvents.isEmpty) continue;
-
-              final List<Map<String, dynamic>> talents = [];
-              for (final item in groupedEvents) {
-                if (item is Map) {
-                  talents.add(Map<String, dynamic>.from(item));
-                }
-              }
-
-              if (talents.isEmpty) continue;
-
-              final Map<String, dynamic> eventData =
-                  Map<String, dynamic>.from(talents.first);
-
-              eventData['event_id'] ??= eventId;
-
-              final String eventName =
-                  (eventData['user_event_name'] ?? '').toString().trim();
-              if (eventName.isEmpty) continue;
-
-              parsedEvents.add({
-                'event_data': eventData,
-                'talents': talents,
-              });
-            }
-          }
-
-          // LEGACY API: flat list
-          else if (result['data'] is List) {
-            final List orders = result['data'];
-            HttpLogger.logEvent(
-              'EventsNotifier.fetchEvents',
-              'Parsing flat orders list from response (count: ${orders.length})',
-            );
-            final Map<int, Map<String, dynamic>> eventsMap = {};
-
-            for (final order in orders) {
-              if (order is! Map) continue;
-
-              final Map<String, dynamic> orderMap =
-                  Map<String, dynamic>.from(order);
-
-              final int? eventId = orderMap['event_id'];
-              if (eventId == null) continue;
-
-              eventsMap.putIfAbsent(eventId, () {
-                return {
-                  'event_data': Map<String, dynamic>.from(orderMap),
-                  'talents': <Map<String, dynamic>>[],
-                };
-              });
-
-              (eventsMap[eventId]!['talents'] as List<Map<String, dynamic>>)
-                  .add(orderMap);
-            }
-
-            for (final eventEntry in eventsMap.values) {
-              final Map<String, dynamic> eventData = eventEntry['event_data'];
-
-              final String eventName =
-                  (eventData['user_event_name'] ?? '').toString().trim();
-              if (eventName.isEmpty) continue;
-
-              parsedEvents.add(eventEntry);
-            }
-          }
-        }
+        final List<Map<String, dynamic>> parsedEvents =
+            parseAndDedupeCustomerEvents(result, requireEventName: true);
 
         final sortedEvents = _sortEventsByNewest(parsedEvents);
         HttpLogger.logEvent(
@@ -187,6 +108,7 @@ class EventsNotifier extends StateNotifier<EventsState> {
         );
       }
     } catch (e, st) {
+      if (requestSeq != _fetchRequestSeq) return;
       HttpLogger.logEvent(
         'EventsNotifier.fetchEvents',
         'Error fetching events: $e\n$st',
@@ -445,72 +367,8 @@ class EventDetailNotifier extends StateNotifier<EventDetailState?> {
 
       if (data['success'] == 1 && data['status_code'] == 200) {
         final dynamic result = data['result'];
-        final List<Map<String, dynamic>> parsedEvents = [];
-
-        if (result is Map<String, dynamic>) {
-          // NEW API: grouped events
-          if (result['events'] is List) {
-            final List events = result['events'];
-
-            for (final eventGroup in events) {
-              if (eventGroup is! Map) continue;
-
-              final groupEventId = eventGroup['event_id'];
-              if (groupEventId == null) continue;
-
-              final List<dynamic> groupedEvents =
-                  (eventGroup['events'] as List?) ?? [];
-              if (groupedEvents.isEmpty) continue;
-
-              final List<Map<String, dynamic>> talents = [];
-              for (final item in groupedEvents) {
-                if (item is Map) {
-                  talents.add(Map<String, dynamic>.from(item));
-                }
-              }
-
-              if (talents.isEmpty) continue;
-
-              final Map<String, dynamic> eventData =
-                  Map<String, dynamic>.from(talents.first);
-
-              eventData['event_id'] ??= groupEventId;
-
-              parsedEvents.add({
-                'event_data': eventData,
-                'talents': talents,
-              });
-            }
-          }
-
-          // LEGACY API: flat list
-          else if (result['data'] is List) {
-            final List orders = result['data'];
-            final Map<int, Map<String, dynamic>> eventsMap = {};
-
-            for (final order in orders) {
-              if (order is! Map) continue;
-
-              final Map<String, dynamic> orderMap =
-                  Map<String, dynamic>.from(order);
-
-              final int? id = orderMap['event_id'];
-              if (id == null) continue;
-
-              eventsMap.putIfAbsent(id, () {
-                return {
-                  'event_data': Map<String, dynamic>.from(orderMap),
-                  'talents': <Map<String, dynamic>>[],
-                };
-              });
-
-              (eventsMap[id]!['talents'] as List<Map<String, dynamic>>)
-                  .add(orderMap);
-            }
-
-            parsedEvents.addAll(eventsMap.values);
-          }
-        }
+        final List<Map<String, dynamic>> parsedEvents =
+            parseAndDedupeCustomerEvents(result, requireEventName: false);
 
         // Find the specific event by id
         Map<String, dynamic>? matched;
@@ -647,49 +505,8 @@ class MyTalentEventsNotifier extends StateNotifier<MyTalentEventsState> {
 
       if (data['success'] == 1 && data['status_code'] == 200) {
         final dynamic result = data['result'];
-        final List<Map<String, dynamic>> parsedEvents = [];
-
-        if (result is Map<String, dynamic>) {
-          if (result['events'] is List) {
-            final List events = result['events'];
-
-            for (final eventGroup in events) {
-              if (eventGroup is! Map) continue;
-
-              final eventId = eventGroup['event_id'];
-              if (eventId == null) continue;
-
-              final List<dynamic> groupedEvents =
-                  (eventGroup['events'] as List?) ?? [];
-
-              if (groupedEvents.isEmpty) continue;
-
-              final List<Map<String, dynamic>> talents = [];
-
-              for (final item in groupedEvents) {
-                if (item is Map) {
-                  talents.add(Map<String, dynamic>.from(item));
-                }
-              }
-
-              if (talents.isEmpty) continue;
-
-              final eventData = Map<String, dynamic>.from(talents.first);
-
-              eventData['event_id'] ??= eventId;
-
-              final eventName =
-                  (eventData['user_event_name'] ?? '').toString().trim();
-
-              if (eventName.isEmpty) continue;
-
-              parsedEvents.add({
-                'event_data': eventData,
-                'talents': talents,
-              });
-            }
-          }
-        }
+        final List<Map<String, dynamic>> parsedEvents =
+            parseAndDedupeCustomerEvents(result, requireEventName: true);
 
         final sorted = _sortEventsByNewest(parsedEvents);
 

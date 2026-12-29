@@ -21,6 +21,7 @@ import 'package:house_of_talent/widgets/selectable_chip.dart';
 import 'package:house_of_talent/utils/app_size.dart';
 import 'package:intl/intl.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
+import 'package:house_of_talent/utils/event_dedupe_utils.dart';
 
 class TalentWorkScreen extends ConsumerStatefulWidget {
   const TalentWorkScreen({super.key});
@@ -294,45 +295,23 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
               "⚠️ Unable to send customer status notification from TalentWorkScreen: customer_id/order_id missing.");
         }
 
-        // Notify assigned PR so PRWorkDetailScreen updates live and unlocks Talent chat
+        // Notify assigned PRs and PRs linked to this talent via my_talents
+        // with event details so the PR receives the request immediately.
         if (orderId != null) {
-          final prDetailsVal = order['pr_details'];
-          final List<dynamic> prList = prDetailsVal is List
-              ? prDetailsVal
-              : prDetailsVal is Map
-                  ? [prDetailsVal]
-                  : const [];
-          final Set<int> prIdsToNotify = {};
-          for (final entry in prList) {
-            if (entry is! Map) continue;
-            final status =
-                (entry['status'] ?? '').toString().toLowerCase().trim();
-            final id = int.tryParse(entry['id']?.toString() ?? '');
-            if (id != null &&
-                id > 0 &&
-                (status == 'accept' ||
-                    status == 'accepted' ||
-                    status == 'requested' ||
-                    status == 'pending')) {
-              prIdsToNotify.add(id);
-            }
-          }
-          final legacyPr =
-              int.tryParse(order['publicrelation_id']?.toString() ?? '');
-          if (legacyPr != null && legacyPr > 0) {
-            prIdsToNotify.add(legacyPr);
-          }
-          for (final prId in prIdsToNotify) {
-            await EventNotificationService.sendOrderStatusNotificationToPR(
-              prId: prId,
-              orderId: orderId,
-              eventId: eventId,
-              eventName: eventNameForNotification,
-              isAccepted: isAccept,
-              senderName: senderName,
-              senderImage: senderImage,
-            );
-          }
+          final int? talentProductId =
+              int.tryParse(order['talent_id']?.toString() ?? '') ??
+                  int.tryParse(order['product_id']?.toString() ?? '') ??
+                  HiveStorageService.getProductId();
+          await EventNotificationService.notifyPrsForTalentOrderStatus(
+            order: Map<String, dynamic>.from(order),
+            orderId: orderId,
+            eventId: eventId,
+            eventName: eventNameForNotification,
+            isAccepted: isAccept,
+            talentProductId: talentProductId,
+            senderName: senderName,
+            senderImage: senderImage,
+          );
         }
 
         // Show success message
@@ -415,8 +394,11 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
   bool _isConfirmedStatus(String key) =>
       key == 'confirmed' || key == 'event day';
 
+  int _ordersFetchSeq = 0;
+
   Future<void> _fetchTalentOrders() async {
     if (!mounted) return;
+    final int requestSeq = ++_ordersFetchSeq;
     setState(() {
       _isLoadingOrders = true;
       _hasOrdersError = false;
@@ -431,10 +413,14 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
       final response = await OrderServices.getAllTalentOrders(productId, '');
       final data = jsonDecode(response.body);
 
-      if (!mounted) return;
+      if (!mounted || requestSeq != _ordersFetchSeq) return;
 
       if (data['success'] == 1 && data['result']?['data'] != null) {
-        final List<dynamic> orders = data['result']['data'];
+        final List<dynamic> rawOrders = data['result']['data'];
+        final List<Map<String, dynamic>> orders = dedupeOrderRows(
+          rawOrders,
+          defaultTalentId: productId,
+        );
 
         setState(() {
           _requestedOrders = orders
@@ -463,7 +449,7 @@ class _TalentWorkScreenState extends ConsumerState<TalentWorkScreen>
       }
     } catch (e) {
       print('Error fetching talent orders: $e');
-      if (!mounted) return;
+      if (!mounted || requestSeq != _ordersFetchSeq) return;
       setState(() {
         _hasOrdersError = true;
         _isLoadingOrders = false;

@@ -87,9 +87,18 @@ class _TalentSelectionScreenState extends ConsumerState<TalentSelectionScreen> {
 
   List<Map<String, dynamic>> _getSelectedTalentsList() {
     if (_selectedTalentIds.isEmpty) return [];
-    return _talents
-        .where((talent) => _selectedTalentIds.contains(talent['id']))
-        .toList();
+    final seenIds = <int>{};
+    final selected = <Map<String, dynamic>>[];
+    for (final talent in _talents) {
+      final rawId = talent['id'];
+      final int? id =
+          rawId is int ? rawId : int.tryParse(rawId?.toString().trim() ?? '');
+      if (id == null || !_selectedTalentIds.contains(id)) continue;
+      if (seenIds.add(id)) {
+        selected.add(talent);
+      }
+    }
+    return selected;
   }
 
   Future<List<Map<String, dynamic>>> _filterProductsByCategories(

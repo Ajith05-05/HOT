@@ -12,6 +12,7 @@ import 'package:house_of_talent/utils/app_size.dart';
 import 'package:house_of_talent/widgets/gradient_button.dart';
 import 'package:house_of_talent/widgets/profile_image_widget.dart';
 import 'package:intl/intl.dart';
+import 'package:house_of_talent/utils/event_dedupe_utils.dart';
 
 /// Helper to check if a status string or system label represents a completed event.
 bool isEventCompletedStatus(dynamic status, dynamic systemLabel) {
@@ -63,9 +64,12 @@ class _TalentEventHistoryScreenState
       if (!mounted) return;
 
       if (data['success'] == 1 && data['result']?['data'] != null) {
-        final List<dynamic> orders = data['result']['data'];
+        final List<dynamic> rawOrders = data['result']['data'];
+        final orders = dedupeOrderRows(
+          rawOrders,
+          defaultTalentId: productId,
+        );
         final completed = orders.where((order) {
-          if (order is! Map) return false;
           return isEventCompletedStatus(
             order['status'],
             order['system_label'],
@@ -429,99 +433,24 @@ class _CustomerEventHistoryScreenState
 
       if (data['success'] == 1 && data['status_code'] == 200) {
         final dynamic result = data['result'];
-        final List<Map<String, dynamic>> parsedEvents = [];
-
-        if (result is Map<String, dynamic>) {
-          if (result['events'] is List) {
-            final List events = result['events'];
-            for (final eventGroup in events) {
-              if (eventGroup is! Map) continue;
-              final eventId = eventGroup['event_id'];
-              if (eventId == null) continue;
-
-              final List<dynamic> groupedEvents =
-                  (eventGroup['events'] as List?) ?? [];
-              if (groupedEvents.isEmpty) continue;
-
-              final List<Map<String, dynamic>> talents = [];
-              for (final item in groupedEvents) {
-                if (item is Map) {
-                  talents.add(Map<String, dynamic>.from(item));
-                }
-              }
-
-              if (talents.isEmpty) continue;
-              final Map<String, dynamic> eventData =
-                  Map<String, dynamic>.from(talents.first);
-              eventData['event_id'] ??= eventId;
-
-              final String eventName =
-                  (eventData['user_event_name'] ?? '').toString().trim();
-              if (eventName.isEmpty) continue;
-
-              // Check if event or any of its talents is completed
-              final bool isCompleted = isEventCompletedStatus(
-                    eventData['status'],
-                    eventData['system_label'],
-                  ) ||
-                  talents.any((t) => isEventCompletedStatus(
-                        t['status'],
-                        t['system_label'],
-                      ));
-
-              if (isCompleted) {
-                parsedEvents.add({
-                  'event_data': eventData,
-                  'talents': talents,
-                });
-              }
-            }
-          } else if (result['data'] is List) {
-            final List orders = result['data'];
-            final Map<int, Map<String, dynamic>> eventsMap = {};
-
-            for (final order in orders) {
-              if (order is! Map) continue;
-              final Map<String, dynamic> orderMap =
-                  Map<String, dynamic>.from(order);
-              final int? eventId = orderMap['event_id'];
-              if (eventId == null) continue;
-
-              eventsMap.putIfAbsent(eventId, () {
-                return {
-                  'event_data': Map<String, dynamic>.from(orderMap),
-                  'talents': <Map<String, dynamic>>[],
-                };
-              });
-
-              (eventsMap[eventId]!['talents'] as List<Map<String, dynamic>>)
-                  .add(orderMap);
-            }
-
-            for (final eventEntry in eventsMap.values) {
-              final Map<String, dynamic> eventData = eventEntry['event_data'];
-              final List<Map<String, dynamic>> talents =
-                  List<Map<String, dynamic>>.from(eventEntry['talents']);
-
-              final String eventName =
-                  (eventData['user_event_name'] ?? '').toString().trim();
-              if (eventName.isEmpty) continue;
-
-              final bool isCompleted = isEventCompletedStatus(
-                    eventData['status'],
-                    eventData['system_label'],
-                  ) ||
-                  talents.any((t) => isEventCompletedStatus(
-                        t['status'],
-                        t['system_label'],
-                      ));
-
-              if (isCompleted) {
-                parsedEvents.add(eventEntry);
-              }
-            }
-          }
-        }
+        final allEvents = parseAndDedupeCustomerEvents(
+          result,
+          requireEventName: true,
+        );
+        final List<Map<String, dynamic>> parsedEvents = allEvents.where((entry) {
+          final eventData = entry['event_data'] as Map<String, dynamic>;
+          final talents = (entry['talents'] as List).cast<Map<String, dynamic>>();
+          return isEventCompletedStatus(
+                eventData['status'],
+                eventData['system_label'],
+              ) ||
+              talents.any(
+                (t) => isEventCompletedStatus(
+                  t['status'],
+                  t['system_label'],
+                ),
+              );
+        }).toList();
 
         setState(() {
           _completedEvents = _sortEventsByNewest(parsedEvents);

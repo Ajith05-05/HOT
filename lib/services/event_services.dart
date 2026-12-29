@@ -240,16 +240,26 @@ class EventServices {
       int availableCount,
       String subscriptionPlan) async {
     List<Map<String, dynamic>> jsonListForTalents = [];
+    final Set<int> seenTalentIds = <int>{};
 
     // Handle both List<MiniTalent> and List<dynamic> (raw talent data)
     if (celebrities is List) {
       for (var element in celebrities) {
         if (element is MiniTalent) {
-          jsonListForTalents.add(element.toJSON());
+          if (seenTalentIds.add(element.talentID)) {
+            jsonListForTalents.add(element.toJSON());
+          }
         } else if (element is Map<String, dynamic>) {
+          final dynamic rawId = element['id'] ?? element['product_id'];
+          final int? talentId =
+              rawId is int ? rawId : int.tryParse(rawId?.toString().trim() ?? '');
+          if (talentId != null && !seenTalentIds.add(talentId)) {
+            continue;
+          }
+
           // Convert raw talent data to the format expected by API
           final talentMap = {
-            "id": element['id'],
+            "id": talentId ?? element['id'],
             "name": element['name'],
             "email": element['email'] ?? '',
             "phone_number": element['phone_number'] ?? '',

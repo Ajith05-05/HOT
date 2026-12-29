@@ -158,6 +158,8 @@ class EventFlowHelpers {
     );
   }
 
+  static bool _isSubmittingEventRequest = false;
+
   static Future<bool> submitEventRequest({
     required BuildContext context,
     required WidgetRef ref,
@@ -168,117 +170,131 @@ class EventFlowHelpers {
     required Map<String, dynamic> eventDetails,
     required List<Map<String, dynamic>> selectedTalents,
   }) async {
-    final userId = HiveStorageService.getUserId();
-    final userName = HiveStorageService.getName();
-    final phoneNumber = HiveStorageService.getPhoneNumber();
+    if (_isSubmittingEventRequest) return false;
+    _isSubmittingEventRequest = true;
+    try {
+      final seenIds = <int>{};
+      final uniqueSelectedTalents = <Map<String, dynamic>>[];
+      for (final talent in selectedTalents) {
+        final tid = _extractInt(talent['id'] ?? talent['product_id']);
+        if (tid != null && !seenIds.add(tid)) continue;
+        uniqueSelectedTalents.add(talent);
+      }
 
-    if (userId == null || userName == null || phoneNumber == null) {
-      throw Exception('User details not found. Please login again.');
-    }
+      final userId = HiveStorageService.getUserId();
+      final userName = HiveStorageService.getName();
+      final phoneNumber = HiveStorageService.getPhoneNumber();
 
-    final statusFlowResponse = await EventServices.getOrderStatusFlow();
-    final parsedStatusFlowData = jsonDecode(statusFlowResponse.body);
+      if (userId == null || userName == null || phoneNumber == null) {
+        throw Exception('User details not found. Please login again.');
+      }
 
-    if (parsedStatusFlowData['success'] != 1 ||
-        parsedStatusFlowData['result']['data'][0]['statuses'] == null) {
-      throw Exception('Failed to get order status flow');
-    }
+      final statusFlowResponse = await EventServices.getOrderStatusFlow();
+      final parsedStatusFlowData = jsonDecode(statusFlowResponse.body);
 
-    final statuses = parsedStatusFlowData['result']['data'][0]['statuses'];
-    final bool alongMultipleCelebrity = selectedTalents.length > 1;
-    final eventLocation = eventDetails['event_location'] ?? {};
-    final String fullAddress = [
-      eventLocation['address'] ?? '',
-      eventLocation['city'] ?? '',
-      eventLocation['state'] ?? '',
-      eventLocation['zip'] ?? '',
-    ].where((s) => s.isNotEmpty).join(', ');
+      if (parsedStatusFlowData['success'] != 1 ||
+          parsedStatusFlowData['result']['data'][0]['statuses'] == null) {
+        throw Exception('Failed to get order status flow');
+      }
 
-    final Map<String, dynamic> formsData = {
-      'talent_category': eventDetails['talent_category'] ?? '',
-      'along_multiple_celebrity': alongMultipleCelebrity,
-      'event_time': eventDetails['event_time'] ?? '',
-      'address': fullAddress,
-      'event_location': eventLocation,
-      'about_event': eventDetails['about_event'] ?? '',
-      'selected_talent_prices': _buildSelectedTalentPrices(
-        selectedTalents,
-        eventCategoryId,
-        eventCategoryName,
-      ),
-    };
+      final statuses = parsedStatusFlowData['result']['data'][0]['statuses'];
+      final bool alongMultipleCelebrity = uniqueSelectedTalents.length > 1;
+      final eventLocation = eventDetails['event_location'] ?? {};
+      final String fullAddress = [
+        eventLocation['address'] ?? '',
+        eventLocation['city'] ?? '',
+        eventLocation['state'] ?? '',
+        eventLocation['zip'] ?? '',
+      ].where((s) => s.isNotEmpty).join(', ');
 
-    final selectedPlan = ref.read(selectedSubscriptionPlanProvider);
-    final String subscriptionPlanString = selectedPlan?.id.toString() ?? '';
+      final Map<String, dynamic> formsData = {
+        'talent_category': eventDetails['talent_category'] ?? '',
+        'along_multiple_celebrity': alongMultipleCelebrity,
+        'event_time': eventDetails['event_time'] ?? '',
+        'address': fullAddress,
+        'event_location': eventLocation,
+        'about_event': eventDetails['about_event'] ?? '',
+        'selected_talent_prices': _buildSelectedTalentPrices(
+          uniqueSelectedTalents,
+          eventCategoryId,
+          eventCategoryName,
+        ),
+      };
 
-    HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Submitting event request', {
-      'domain_name': PrimaryConfigData.domainName,
-      'user_id': userId,
-      'user_name': userName,
-      'phone_number': phoneNumber,
-      'event_name': eventName,
-      'event_category_name': eventCategoryName,
-      'event_category_id': eventCategoryId,
-      'event_date': eventDate,
-      'selected_talents_count': selectedTalents.length,
-      'subscription_plan': subscriptionPlanString,
-      'forms_data': formsData,
-    });
+      final selectedPlan = ref.read(selectedSubscriptionPlanProvider);
+      final String subscriptionPlanString = selectedPlan?.id.toString() ?? '';
 
-    final createEventResponse = await EventServices.submitEvent(
-      eventName,
-      eventCategoryName,
-      eventCategoryId,
-      eventDate,
-      formsData,
-      selectedTalents,
-      statuses,
-      userId,
-      userName,
-      phoneNumber,
-      0,
-      0,
-      subscriptionPlanString,
-    );
-
-    final parseCreateEventResponse = jsonDecode(createEventResponse.body);
-    HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event create response parsed', {
-      'domain_name': PrimaryConfigData.domainName,
-      'status_code': createEventResponse.statusCode,
-      'response': parseCreateEventResponse,
-    });
-
-    if (parseCreateEventResponse['success'] != 1) {
-      HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event creation unsuccessful', {
+      HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Submitting event request', {
         'domain_name': PrimaryConfigData.domainName,
+        'user_id': userId,
+        'user_name': userName,
+        'phone_number': phoneNumber,
+        'event_name': eventName,
+        'event_category_name': eventCategoryName,
+        'event_category_id': eventCategoryId,
+        'event_date': eventDate,
+        'selected_talents_count': uniqueSelectedTalents.length,
+        'subscription_plan': subscriptionPlanString,
+        'forms_data': formsData,
+      });
+
+      final createEventResponse = await EventServices.submitEvent(
+        eventName,
+        eventCategoryName,
+        eventCategoryId,
+        eventDate,
+        formsData,
+        uniqueSelectedTalents,
+        statuses,
+        userId,
+        userName,
+        phoneNumber,
+        0,
+        0,
+        subscriptionPlanString,
+      );
+
+      final parseCreateEventResponse = jsonDecode(createEventResponse.body);
+      HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event create response parsed', {
+        'domain_name': PrimaryConfigData.domainName,
+        'status_code': createEventResponse.statusCode,
         'response': parseCreateEventResponse,
       });
-      return false;
-    }
 
-    HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event request created successfully', {
-      'domain_name': PrimaryConfigData.domainName,
-      'result': parseCreateEventResponse['result'],
-    });
+      if (parseCreateEventResponse['success'] != 1) {
+        HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event creation unsuccessful', {
+          'domain_name': PrimaryConfigData.domainName,
+          'response': parseCreateEventResponse,
+        });
+        return false;
+      }
 
-    final int? createdEventId =
-        _extractCreatedEventId(parseCreateEventResponse);
-    if (createdEventId != null) {
-      await _sendEventCreatedNotifications(
-        createdEventId: createdEventId,
-        eventName: eventName,
-        selectedTalents: selectedTalents,
+      HttpLogger.logEvent('EventFlowHelpers.submitEventRequest', 'Event request created successfully', {
+        'domain_name': PrimaryConfigData.domainName,
+        'result': parseCreateEventResponse['result'],
+      });
+
+      final int? createdEventId =
+          _extractCreatedEventId(parseCreateEventResponse);
+      if (createdEventId != null) {
+        await _sendEventCreatedNotifications(
+          createdEventId: createdEventId,
+          eventName: eventName,
+          selectedTalents: uniqueSelectedTalents,
+        );
+      }
+
+      if (!context.mounted) return true;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const EventRequestSuccessScreen(),
+        ),
       );
+      return true;
+    } finally {
+      _isSubmittingEventRequest = false;
     }
-
-    if (!context.mounted) return true;
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const EventRequestSuccessScreen(),
-      ),
-    );
-    return true;
   }
 
   static List<Map<String, dynamic>> _buildSelectedTalentPrices(
@@ -482,7 +498,9 @@ class EventFlowHelpers {
           final prHasTalent = myTalents.any((entry) {
             if (entry is Map) {
               final map = Map<String, dynamic>.from(entry);
-              final tid = _extractInt(map['talent_id']);
+              final tid = _extractInt(
+                map['talent_id'] ?? map['product_id'] ?? map['id'],
+              );
               return tid != null && tid == talentProductId;
             }
             if (entry is int) return entry == talentProductId;
