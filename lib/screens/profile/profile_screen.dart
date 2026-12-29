@@ -33,6 +33,7 @@ import 'package:house_of_talent/utils/app_size.dart';
 import 'package:house_of_talent/services/http_logger.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:house_of_talent/screens/profile/favorites_screen.dart';
 import 'package:house_of_talent/screens/profile/verify_identity_screen.dart';
 import 'package:house_of_talent/utils/app_messenger.dart';
 
@@ -910,7 +911,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 iconBgColor:
                                     const Color(0xFFF74626).withValues(alpha: 0.14),
                                 isGrouped: true,
-                                onTap: () {},
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const FavoritesScreen(),
+                                    ),
+                                  );
+                                },
                                 screenWidth: screenWidth,
                                 screenHeight: screenHeight,
                               ),

@@ -21,6 +21,8 @@ import 'package:intl/intl.dart' hide TextDirection;
 import 'package:house_of_talent/models/org_event_model.dart';
 import 'package:house_of_talent/providers/public_org_events_provider.dart';
 import 'package:house_of_talent/screens/events/user_org_event_detail_screen.dart';
+import 'package:house_of_talent/providers/favorites_provider.dart';
+import 'package:house_of_talent/utils/app_messenger.dart';
 import 'package:house_of_talent/utils/org_event_seat_utils.dart';
 
 class TalentDetailScreen extends ConsumerStatefulWidget {
@@ -53,7 +55,9 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
     _scrollController = ScrollController()..addListener(_handleScroll);
     _fetchTalentDetails();
     Future.microtask(() {
+      if (!mounted) return;
       ref.read(publicOrgEventsProvider.notifier).fetchEvents();
+      ref.read(favoriteTalentsProvider.notifier).load();
     });
   }
 
@@ -545,21 +549,47 @@ class _TalentDetailScreenState extends ConsumerState<TalentDetailScreen> {
             padding: EdgeInsets.all(
               isTablet ? 16 : screenWidth * 0.04,
             ),
-            child: InkWell(
-              borderRadius: BorderRadius.all(Radius.circular(10)),
-              onTap: () {
-                setState(() {
-                  liked = !liked;
-                });
+            child: Builder(
+              builder: (context) {
+                final favorites = ref.watch(favoriteTalentsProvider);
+                final isFavorite = favorites.any((t) => t.id == widget.talentId);
+                return InkWell(
+                  borderRadius: const BorderRadius.all(Radius.circular(10)),
+                  onTap: () async {
+                    final snapshot = _talentData != null
+                        ? FavoriteTalent.fromMap({
+                            ..._talentData!,
+                            'id': widget.talentId,
+                          })
+                        : FavoriteTalent(
+                            id: widget.talentId,
+                            name: 'Talent',
+                          );
+                    final added = await ref
+                        .read(favoriteTalentsProvider.notifier)
+                        .toggle(snapshot);
+                    if (!context.mounted) return;
+                    AppMessenger.showSnackBar(
+                      context,
+                      SnackBar(
+                        content: Text(
+                          added
+                              ? '${snapshot.name} added to Favorites'
+                              : '${snapshot.name} removed from Favorites',
+                        ),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                  child: Container(
+                    padding: EdgeInsets.all(isTablet ? 8 : screenWidth * 0.01),
+                    child: Image.asset(
+                      'assets/images/likecount.png',
+                      color: isFavorite ? Colors.red : Colors.white,
+                    ),
+                  ),
+                );
               },
-              child: Container(
-                padding: EdgeInsets.all(isTablet ? 8 : screenWidth * 0.01),
-                child: Image.asset(
-                  'assets/images/likecount.png',
-                  color: liked ? Colors.red : Colors.white,
-                  // scale: 4,
-                ),
-              ),
             ),
           ),
 

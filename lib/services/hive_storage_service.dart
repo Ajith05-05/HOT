@@ -105,6 +105,32 @@ class HiveStorageService {
     } catch (_) {}
   }
 
+  /// Retrieves favorite talent snapshots saved for the given user.
+  static List<Map<String, dynamic>> getFavoriteTalents(int? userId) {
+    try {
+      final key = 'favorite_talents_${userId ?? 0}';
+      final raw = box.get(key);
+      if (raw is List) {
+        return raw
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    return <Map<String, dynamic>>[];
+  }
+
+  /// Persists favorite talent snapshots for the given user.
+  static Future<void> saveFavoriteTalents(
+    int? userId,
+    List<Map<String, dynamic>> talents,
+  ) async {
+    try {
+      final key = 'favorite_talents_${userId ?? 0}';
+      await box.put(key, talents);
+    } catch (_) {}
+  }
+
   static Future<void> saveUsername(String username) async {
     await box.put('username', username);
   }

@@ -12,31 +12,64 @@ class VerifyIdentityScreen extends StatefulWidget {
 }
 
 class _VerifyIdentityScreenState extends State<VerifyIdentityScreen> {
-  // TODO: Replace these with your real DigiLocker credentials.
+  // Supply real Meon/DigiLocker credentials via --dart-define at build time:
+  //   --dart-define=DIGILOCKER_COMPANY_NAME=...
+  //   --dart-define=DIGILOCKER_SECRET_TOKEN=...
+  //   --dart-define=DIGILOCKER_REDIRECT_URL=...
+  static const String _companyName =
+      String.fromEnvironment('DIGILOCKER_COMPANY_NAME');
+  static const String _secretToken =
+      String.fromEnvironment('DIGILOCKER_SECRET_TOKEN');
+  static const String _redirectUrl =
+      String.fromEnvironment('DIGILOCKER_REDIRECT_URL');
+
+  static bool get _isDigiLockerConfigured {
+    bool isValidValue(String v, String placeholder) {
+      final trimmed = v.trim();
+      return trimmed.isNotEmpty && trimmed.toLowerCase() != placeholder;
+    }
+
+    return isValidValue(_companyName, 'your-company-name') &&
+        isValidValue(_secretToken, 'your-secret-token') &&
+        isValidValue(_redirectUrl, 'https://your-redirect-url.com') &&
+        Uri.tryParse(_redirectUrl)?.hasScheme == true;
+  }
+
   static const _digiLockerConfig = DigiLockerConfig(
-    companyName: 'your-company-name',
-    secretToken: 'your-secret-token',
-    redirectUrl: 'https://your-redirect-url.com',
+    companyName: _companyName,
+    secretToken: _secretToken,
+    redirectUrl: _redirectUrl,
     documents: 'aadhaar,pan',
   );
 
   bool _showDigiLocker = false;
 
   void _startVerification() {
+    if (!_isDigiLockerConfigured) {
+      AppMessenger.showSnackBar(
+        context,
+        const SnackBar(
+          content: Text(
+            'Aadhaar eKYC verification is not configured in this build yet. '
+            'Please contact support or provide valid DigiLocker credentials.',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
     setState(() => _showDigiLocker = true);
   }
 
   void _handleSuccess(DigiLockerResponse response) {
-    setState(() => _showDigiLocker = false);
-    print('DigiLocker Success: ${response.toJson()}');
-    print('Name: ${response.data?.name}');
-    print('Aadhar: ${response.data?.aadharNo}');
-    print('PAN: ${response.data?.panNumber}');
     if (!mounted) return;
-    AppMessenger.showSnackBar(context, 
+    setState(() => _showDigiLocker = false);
+    final name = response.data?.name;
+    AppMessenger.showSnackBar(
+      context,
       SnackBar(
         content: Text(
-          'Identity verified${response.data?.name != null ? ' for ${response.data!.name}' : ''}.',
+          'Identity verified${name != null && name.isNotEmpty ? ' for $name' : ''}.',
         ),
         backgroundColor: Colors.green,
       ),
@@ -44,10 +77,10 @@ class _VerifyIdentityScreenState extends State<VerifyIdentityScreen> {
   }
 
   void _handleError(String error) {
-    setState(() => _showDigiLocker = false);
-    print('DigiLocker Error: $error');
     if (!mounted) return;
-    AppMessenger.showSnackBar(context, 
+    setState(() => _showDigiLocker = false);
+    AppMessenger.showSnackBar(
+      context,
       SnackBar(
         content: Text('Verification failed: $error'),
         backgroundColor: Colors.red,
@@ -159,27 +192,45 @@ class _VerifyIdentityScreenState extends State<VerifyIdentityScreen> {
                         screenWidth,
                         'Have your Aadhaar-linked phone number nearby for any OTP.',
                       ),
+                      if (!_isDigiLockerConfigured) ...[
+                        SizedBox(height: screenHeight * 0.025),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.orange.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: Colors.orange.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: const Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.info_outline_rounded,
+                                color: Colors.orangeAccent,
+                                size: 20,
+                              ),
+                              SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'DigiLocker credentials are not configured in this build. '
+                                  'Configure DIGILOCKER_COMPANY_NAME, DIGILOCKER_SECRET_TOKEN, '
+                                  'and DIGILOCKER_REDIRECT_URL to enable live Aadhaar eKYC.',
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12.5,
+                                    height: 1.4,
+                                  ),
+                                  textScaler: TextScaler.linear(1.0),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       SizedBox(height: screenHeight * 0.04),
-                      // Center(
-                      //   child: Container(
-                      //     width: screenWidth * 0.6,
-                      //     height: screenWidth * 0.6,
-                      //     decoration: BoxDecoration(
-                      //       shape: BoxShape.circle,
-                      //       border: Border.all(
-                      //         color: Colors.white.withOpacity(0.2),
-                      //         width: 4,
-                      //       ),
-                      //       color: Colors.black.withOpacity(0.3),
-                      //     ),
-                      //     child: Icon(
-                      //       Icons.face_retouching_natural_outlined,
-                      //       color: Colors.white.withOpacity(0.9),
-                      //       size: screenWidth * 0.25,
-                      //     ),
-                      //   ),
-                      // ),
-                      // SizedBox(height: screenHeight * 0.05),
                       SizedBox(
                         width: double.infinity,
                         height: screenHeight * 0.065,
@@ -189,7 +240,7 @@ class _VerifyIdentityScreenState extends State<VerifyIdentityScreen> {
                           child: Text(
                             'Aadhaar eKYC Face Verify',
                             style: TextStyle(
-                              color: Color(0xFF131313),
+                              color: Colors.white,
                               fontSize: screenWidth * 0.045,
                               fontWeight: FontWeight.bold,
                             ),
@@ -211,7 +262,9 @@ class _VerifyIdentityScreenState extends State<VerifyIdentityScreen> {
               config: _digiLockerConfig,
               onSuccess: _handleSuccess,
               onError: _handleError,
-              onClose: () => setState(() => _showDigiLocker = false),
+              onClose: () {
+                if (mounted) setState(() => _showDigiLocker = false);
+              },
             ),
         ],
       ),

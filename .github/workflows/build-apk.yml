@@ -1,0 +1,66 @@
+name: Build Release APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter 3.44.1
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.44.1"
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        env:
+          DIGILOCKER_COMPANY_NAME: ${{ secrets.DIGILOCKER_COMPANY_NAME }}
+          DIGILOCKER_SECRET_TOKEN: ${{ secrets.DIGILOCKER_SECRET_TOKEN }}
+          DIGILOCKER_REDIRECT_URL: ${{ secrets.DIGILOCKER_REDIRECT_URL }}
+        run: |
+          DART_DEFINES=()
+          if [ -n "$DIGILOCKER_COMPANY_NAME" ]; then
+            DART_DEFINES+=("--dart-define=DIGILOCKER_COMPANY_NAME=$DIGILOCKER_COMPANY_NAME")
+          fi
+          if [ -n "$DIGILOCKER_SECRET_TOKEN" ]; then
+            DART_DEFINES+=("--dart-define=DIGILOCKER_SECRET_TOKEN=$DIGILOCKER_SECRET_TOKEN")
+          fi
+          if [ -n "$DIGILOCKER_REDIRECT_URL" ]; then
+            DART_DEFINES+=("--dart-define=DIGILOCKER_REDIRECT_URL=$DIGILOCKER_REDIRECT_URL")
+          fi
+          flutter build apk --release "${DART_DEFINES[@]}"
+
+      - name: Verify APK
+        run: |
+          ls -lh build/app/outputs/flutter-apk/app-release.apk
+          sha256sum build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: house-of-talent-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
